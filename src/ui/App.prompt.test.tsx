@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createCompletionAdapter } from "../connection/daemon-adapter.js";
 import type { CommandListSource } from "../connection/ports.js";
-import { agents, settle, setup } from "../test/app-harness.js";
+import { agents, settle, settleUntil, setup } from "../test/app-harness.js";
+import { promptEditing } from "../test/prompt-editing.js";
 import type { AppProps } from "./App.js";
 
 describe("prompt drafts", () => {
@@ -100,7 +101,7 @@ describe("prompt history", () => {
   });
 });
 
-describe("prompt completions and external editor", () => {
+describe("prompt completions and the prompt editor", () => {
   const completions = {
     fileQueries: [] as string[],
     async commands(source: CommandListSource) {
@@ -191,18 +192,73 @@ describe("prompt completions and external editor", () => {
     await settle();
     expect(app.lastFrame()).toContain("@src/app.ts ");
   });
-  it("edits the prompt in the external editor with Ctrl-G", async () => {
-    const edited: string[] = [];
-    const { app } = await open({
-      editPrompt: async (text) => {
-        edited.push(text);
-        return `${text} from editor`;
-      },
-    });
+  /** Workspace one open in the normal layout, on a host that can run a prompt editor. */
+  async function openEditable(keys: string[] = ["\r", "i"]) {
+    const fake = promptEditing();
+    const result = await setup(
+      agents,
+      24,
+      false,
+      {},
+      undefined,
+      fake.terminals,
+      fake.management,
+    );
+    fake.attach(result);
+    for (const key of keys) {
+      result.app.stdin.write(key);
+      await settle();
+    }
+    return { ...result, fake };
+  }
+  it("Ctrl-G edits the prompt in the file editor inside the pane, beside the sidebar", async () => {
+    const { app, test, fake, exitTerminal } = await openEditable();
     for (const key of ["h", "i", "\u0007"]) app.stdin.write(key);
-    await settle();
-    expect(edited).toEqual(["hi"]);
-    expect(app.lastFrame()).toContain("hi from editor");
+    await settleUntil(app.lastFrame, "editing prompt");
+    expect(app.lastFrame()).toContain("editing prompt");
+    expect(fake.opened[0]?.args.slice(4)).toEqual(["hi", "vim"]);
+    // Only the pane is taken: the sidebar and the tab strip stay on screen.
+    expect(app.lastFrame()).toContain("/repo/two");
+    expect(
+      test.renderer.root.findDescendantById("tab:agent:alpha"),
+    ).toBeTruthy();
+    expect(
+      test.renderer.root.findDescendantById("tab:terminal:ed"),
+    ).toBeFalsy();
+    expect(app.lastFrame()).toContain("Terminal input");
+    fake.host.exited = true;
+    exitTerminal("ed");
+    await settleUntil(app.lastFrame, "edited text");
+    expect(app.lastFrame()).toContain("edited text");
+    expect(app.lastFrame()).not.toContain("editing prompt");
+    expect(fake.removed).toEqual([fake.opened[0]?.args[3]]);
+  });
+  it("Ctrl-G in a split opens the editor in that pane only", async () => {
+    // alpha | beta, beta's pane focused.
+    const { app, test, fake } = await openEditable([
+      "\r",
+      "\u0002",
+      "%",
+      "g",
+      "t",
+      "i",
+    ]);
+    for (const key of ["h", "i", "\u0007"]) app.stdin.write(key);
+    await settleUntil(app.lastFrame, "editing prompt");
+    expect(fake.opened).toHaveLength(1);
+    function region(id: string) {
+      const found = test.renderer.root.findDescendantById(id);
+      if (!found) throw Error(`Missing ${id}`);
+      return test
+        .captureCharFrame()
+        .split("\n")
+        .slice(found.y, found.y + found.height)
+        .map((line) => line.slice(found.x, found.x + found.width))
+        .join("\n");
+    }
+    expect(region("pane:1")).toContain("editing prompt");
+    expect(region("pane:0")).toContain("hello alpha");
+    expect(region("pane:0")).not.toContain("editing prompt");
   });
   it("lists the open agent's commands through the daemon adapter", async () => {
     const requests: unknown[] = [];
@@ -297,14 +353,8 @@ describe("prompt completions and external editor", () => {
     expect(app.lastFrame()).toContain("/compact @src/app.ts");
     expect(app.lastFrame()).toContain("First prompt");
   });
-  it("runs the external editor and copy mode from Command Center Actions", async () => {
-    const edited: string[] = [];
-    const { app, test } = await open({
-      editPrompt: async (text) => {
-        edited.push(text);
-        return "palette draft";
-      },
-    });
+  it("runs the prompt editor and copy mode from Command Center Actions", async () => {
+    const { app, test, fake, exitTerminal } = await openEditable();
     async function pressEscape() {
       test.mockInput.pressEscape();
       await new Promise((resolve) => setTimeout(resolve, 40));
@@ -314,9 +364,13 @@ describe("prompt completions and external editor", () => {
     app.stdin.write(":");
     await settle();
     for (const key of [..."edit prompt", "\r"]) app.stdin.write(key);
-    await settle();
-    expect(edited).toEqual([""]);
-    expect(app.lastFrame()).toContain("palette draft");
+    await settleUntil(app.lastFrame, "editing prompt");
+    expect(app.lastFrame()).toContain("editing prompt");
+    expect(fake.opened[0]?.args.slice(4)).toEqual(["", "vim"]);
+    fake.host.exited = true;
+    exitTerminal("ed");
+    await settleUntil(app.lastFrame, "edited text");
+    expect(app.lastFrame()).toContain("edited text");
     expect(app.lastFrame()).toContain("INSERT");
     await pressEscape();
     app.stdin.write(":");

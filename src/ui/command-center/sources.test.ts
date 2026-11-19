@@ -73,7 +73,7 @@ describe("built-in commands", () => {
       "Rename tab",
       "Close tab",
       "Copy mode",
-      "Edit prompt in $VISUAL/$EDITOR",
+      "Edit prompt in the file editor",
       "Keyboard shortcuts",
       "Split right",
       "Split down",
@@ -105,7 +105,8 @@ describe("built-in commands", () => {
       const shortcut = row.action
         ? shortcutFor(row.action, BINDINGS, "Ctrl-A")
         : null;
-      for (const binding of bound)
+      // An action without a key (Make main agent) shows no shortcut.
+      for (const binding of bound.filter((b) => b.keys !== ""))
         expect(shortcut).toContain(
           !binding.global && binding.modes.includes("prefix")
             ? `Ctrl-A ${binding.keys}`
@@ -160,6 +161,7 @@ describe("built-in commands", () => {
         item.action &&
         BINDINGS.some(
           (binding) =>
+            binding.keys !== "" &&
             JSON.stringify(binding.action) === JSON.stringify(item.action),
         )
       )

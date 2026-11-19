@@ -6,7 +6,7 @@ import type {
   ManagementOverlay,
 } from "../management-controller.js";
 import { CloseTabConfirm } from "../workspace/CloseTabConfirm.js";
-import type { WorkspaceRow } from "../workspace/workspaces.js";
+import type { WorkspaceRow, WorkspaceTab } from "../workspace/workspaces.js";
 import { ConfirmDialog } from "./ConfirmDialog.js";
 import { ContextMenu } from "./ContextMenu.js";
 import { menuItems } from "./context-menu-items.js";
@@ -21,6 +21,8 @@ export function ManagementOverlayView({
   onLabels,
   canPin,
   onPin,
+  canMakeMain,
+  onMakeMain,
 }: {
   overlay: ManagementOverlay;
   manager: ManagementController;
@@ -29,6 +31,8 @@ export function ManagementOverlayView({
   onLabels(workspace: WorkspaceRow): void;
   canPin(workspace: WorkspaceRow): boolean;
   onPin(workspace: WorkspaceRow, pinned: boolean): void;
+  canMakeMain(tab: WorkspaceTab): boolean;
+  onMakeMain(tab: WorkspaceTab): void;
 }) {
   switch (overlay.kind) {
     case "closed":
@@ -62,6 +66,8 @@ export function ManagementOverlayView({
             labels: onLabels,
             canPin,
             setPinned: onPin,
+            canMakeMain,
+            makeMain: onMakeMain,
           })}
           onClose={manager.close}
         />

@@ -24,6 +24,7 @@ export function createSession(connection: Connection) {
       projects: connection.projects,
       checkout: connection.git.checkout,
       forkContext: connection.agentFeatures.forkContext,
+      files: connection.files,
     }),
     connection.management.capabilities,
   );

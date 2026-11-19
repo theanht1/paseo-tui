@@ -17,7 +17,8 @@ export type Mode =
   | { kind: "palette" }
   | { kind: "copy" }
   | { kind: "hint" };
-export type Context = "sidebar" | "pane";
+/** Where normal-mode keys land: the workspace sidebar, main view's others list, or a pane. */
+export type Context = "sidebar" | "others" | "pane";
 export type Action =
   | {
       type:
@@ -29,6 +30,12 @@ export type Action =
         | "normal"
         | "focus.toggleSidebar"
         | "sidebar.toggle"
+        /** Turns the open workspace's main view on or off. */
+        | "main.toggle"
+        /** Makes the focused agent the workspace's main agent. */
+        | "main.promote"
+        /** Switches main view between stacked and side by side. */
+        | "main.arrange"
         | "list.open"
         | "block.toggle"
         | "block.toggleAll"
@@ -109,6 +116,9 @@ export interface Binding {
   global?: true;
 }
 function matches(binding: Binding, key: string, stroke: Stroke): boolean {
+  // A stroke can have an empty label (Alt-punctuation, unknown kitty codes), and an
+  // action can have no key: neither may match the other.
+  if (key === "" || !hasKey(binding)) return false;
   return binding.keys
     .split(" / ")
     .some(
@@ -407,7 +417,7 @@ export function shortcutFor(
   const quit = action.type === "exit";
   const id = actionId(quit ? { type: "quit" } : action);
   const labels = bindings
-    .filter((binding) => actionId(binding.action) === id)
+    .filter((binding) => hasKey(binding) && actionId(binding.action) === id)
     .map((binding) => {
       const keys = quit
         ? binding.keys
@@ -439,6 +449,10 @@ export function paletteActions(
     });
   }
   return [...entries.values()];
+}
+/** False for an action with no key: it runs from the Command Center until `keys` binds one. */
+export function hasKey(binding: Binding): boolean {
+  return binding.keys !== "";
 }
 /** Global keys run in every mode, prefix included, so only the others follow the prefix. */
 function needsPrefix(binding: Binding): boolean {
@@ -475,7 +489,7 @@ export function helpRows(
       keys: "Enter · Esc",
       description: "Next question or submit · cancel (deny) the question",
     },
-    ...bindings.map((b) => ({
+    ...bindings.filter(hasKey).map((b) => ({
       section: bindingSection(b, prefixLabel),
       keys: b.keys,
       description: b.description,

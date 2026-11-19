@@ -496,3 +496,56 @@ it("createWorkspace without a title lets the daemon name it", async () => {
   expect(calls[0]).toHaveProperty("agent");
   expect(calls[0]).not.toHaveProperty("agent.title");
 });
+
+function filesApi(files: ManagementApi["files"]): ManagementApi {
+  return {
+    ...NO_TRANSFER_API,
+    files,
+    createWorkspace: async () => {
+      throw Error("Unexpected");
+    },
+    createAgent: async () => {
+      throw Error("Unexpected");
+    },
+    createTerminal: async () => {
+      throw Error("Unexpected");
+    },
+    renameWorkspace: async () => {},
+    archiveWorkspace: async () => {},
+    archiveAgent: async () => {},
+    killTerminal: async () => {},
+    renameAgent: async () => {},
+    renameTerminal: async () => {},
+    branches: async () => ({ branches: [], baseRef: null }),
+    projects: NO_PROJECTS,
+  };
+}
+const ALL = { create: true, thinking: true, workspace: true, terminal: true };
+
+it("reads and removes a file on the workspace's host", async () => {
+  const removed: string[] = [];
+  const actions = createWorkspaceActions(
+    filesApi({
+      read: async (cwd, path) => `${cwd}/${path} text`,
+      remove: async (cwd, path) => {
+        removed.push(`${cwd}/${path}`);
+      },
+    }),
+    ALL,
+  );
+  expect(await actions.readHostFile(workspace, "/tmp", "a.md")).toBe(
+    "/tmp/a.md text",
+  );
+  await actions.removeHostFile(workspace, "/tmp", "a.md");
+  expect(removed).toEqual(["/tmp/a.md"]);
+});
+
+it("asks for a daemon update when the host has no file access", async () => {
+  const actions = createWorkspaceActions(filesApi(null), ALL);
+  await expect(actions.readHostFile(workspace, "/tmp", "a.md")).rejects.toThrow(
+    "Update the Paseo daemon to use editing the prompt in a pane (fsEntryOps).",
+  );
+  await expect(
+    actions.removeHostFile(workspace, "/tmp", "a.md"),
+  ).rejects.toThrow("Update the Paseo daemon");
+});

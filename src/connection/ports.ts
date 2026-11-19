@@ -258,6 +258,12 @@ export interface AgentFeaturesPort {
     | ((agentId: string, optionId: string) => Promise<string | null>)
     | null;
 }
+/** Text files on the daemon host: a prompt edited in an editor terminal there travels through one. */
+export interface HostFilesPort {
+  /** The file's text; null when it does not exist. */
+  read(cwd: string, path: string): Promise<string | null>;
+  remove(cwd: string, path: string): Promise<void>;
+}
 /** A checkout's git state; `baseRef` is the daemon-reported default or comparison branch. */
 export interface CheckoutState {
   branch: string | null;

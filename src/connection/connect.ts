@@ -10,6 +10,7 @@ import {
   createDirectoryAdapter,
   createGitAdapter,
   createHistoryAdapter,
+  createHostFilesAdapter,
   createHostInfoAdapter,
   createManagementAdapter,
   createProjectAdapter,
@@ -30,6 +31,7 @@ import type {
   AgentFeaturesPort,
   HistoryPort,
   HostConnectionState,
+  HostFilesPort,
   HostInfoPort,
   ProjectPort,
   ProviderCatalogPort,
@@ -51,6 +53,8 @@ export interface Connection {
   subagents: ReturnType<typeof createSubagentAdapter>;
   usage: ReturnType<typeof createUsageAdapter>;
   history: HistoryPort;
+  /** Null when the daemon lacks `fsEntryOps`. */
+  files: HostFilesPort | null;
   workspaceRead: WorkspaceReadPort;
   /** Null when the daemon lacks `workspacePinning`. */
   workspacePins: WorkspacePinPort | null;
@@ -142,6 +146,7 @@ export async function connect(
     subagents: createSubagentAdapter(daemon),
     usage: createUsageAdapter(daemon),
     history: createHistoryAdapter(daemon),
+    files: createHostFilesAdapter(daemon),
     workspaceRead: createWorkspaceReadAdapter(daemon),
     workspacePins: createWorkspacePinAdapter(daemon),
     schedules: createScheduleAdapter(daemon),

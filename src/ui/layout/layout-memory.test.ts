@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { layoutsPath, loadLayoutMemory, pruneLayout } from "./layout-memory.js";
+import { type MainView, NO_MAIN_VIEW } from "./main-view.js";
 import {
   assign,
   initialLayout,
@@ -62,7 +63,7 @@ test("restores a recorded split, pane agents, zoom and tab after a restart", asy
   const timer = scheduler();
   const first = storage();
   const memory = await loadLayoutMemory(first, timer);
-  memory.record("one", twoPanes(), "agent:beta");
+  memory.record("one", twoPanes(), "agent:beta", NO_MAIN_VIEW);
   expect(first.writes).toEqual([]);
   expect(timer.scheduled).toBe(true);
   timer.run();
@@ -86,11 +87,11 @@ test("flush writes a pending change at once and skips unchanged records", async 
   const timer = scheduler();
   const file = storage();
   const memory = await loadLayoutMemory(file, timer);
-  memory.record("one", twoPanes(), "agent:beta");
+  memory.record("one", twoPanes(), "agent:beta", NO_MAIN_VIEW);
   await memory.flush();
   expect(file.writes).toHaveLength(1);
   expect(timer.scheduled).toBe(false);
-  memory.record("one", twoPanes(), "agent:beta");
+  memory.record("one", twoPanes(), "agent:beta", NO_MAIN_VIEW);
   expect(timer.scheduled).toBe(false);
   await memory.flush();
   expect(file.writes).toHaveLength(1);
@@ -98,7 +99,7 @@ test("flush writes a pending change at once and skips unchanged records", async 
 
 test("restoring drops panes whose agents are gone and shows the opened tab", async () => {
   const memory = await loadLayoutMemory(storage(), scheduler());
-  memory.record("one", twoPanes(), "agent:beta");
+  memory.record("one", twoPanes(), "agent:beta", NO_MAIN_VIEW);
   const alone = memory.restore("one", {
     agentIds: new Set(["alpha"]),
     tabAgentId: null,
@@ -151,4 +152,112 @@ test("ignores malformed state files and entries", async () => {
     const empty = await loadLayoutMemory(storage(text), scheduler());
     expect(empty.tabs()).toEqual(new Map());
   }
+});
+
+const main: MainView = {
+  on: true,
+  mainAgentId: "alpha",
+  other: "agent:beta",
+  listShown: false,
+  arrangement: "side",
+  stackedShare: 0.75,
+  sideShare: 0.4,
+  listWidth: 20,
+};
+function savedEntry(extra: Record<string, unknown>): string {
+  return JSON.stringify({
+    version: 1,
+    workspaces: { one: { layout: twoPanes(), tab: null, ...extra } },
+  });
+}
+
+test("remembers a workspace's main view across a restart", async () => {
+  const file = storage();
+  const memory = await loadLayoutMemory(file, scheduler());
+  memory.record("one", twoPanes(), null, main);
+  memory.record("two", twoPanes(), null, NO_MAIN_VIEW);
+  expect(memory.mainViews()).toEqual(new Map([["one", main]]));
+  await memory.flush();
+
+  const reopened = await loadLayoutMemory(
+    storage(file.writes[0] ?? null),
+    scheduler(),
+  );
+  expect(reopened.mainViews()).toEqual(new Map([["one", main]]));
+});
+
+test("a change of main view alone is written", async () => {
+  const file = storage();
+  const memory = await loadLayoutMemory(file, scheduler());
+  memory.record("one", twoPanes(), null, NO_MAIN_VIEW);
+  await memory.flush();
+  memory.record("one", twoPanes(), null, main);
+  await memory.flush();
+  expect(file.writes).toHaveLength(2);
+});
+
+test("loads a file written before main view with none remembered", async () => {
+  const memory = await loadLayoutMemory(storage(savedEntry({})), scheduler());
+  expect(memory.mainViews().size).toBe(0);
+  expect(memory.restore("one", { agentIds: live, tabAgentId: null })).toEqual(
+    twoPanes(),
+  );
+});
+
+test("drops a malformed main view but keeps the layout", async () => {
+  const memory = await loadLayoutMemory(
+    storage(savedEntry({ main: { on: "yes" } })),
+    scheduler(),
+  );
+  expect(memory.mainViews().size).toBe(0);
+  expect(memory.restore("one", { agentIds: live, tabAgentId: null })).toEqual(
+    twoPanes(),
+  );
+});
+
+test("a main view saved without arrangement or sizes loads with the defaults", async () => {
+  const memory = await loadLayoutMemory(
+    storage(
+      savedEntry({
+        main: {
+          on: true,
+          mainAgentId: "alpha",
+          other: "agent:beta",
+          listShown: true,
+        },
+      }),
+    ),
+    scheduler(),
+  );
+  expect(memory.mainViews().get("one")).toEqual({
+    ...NO_MAIN_VIEW,
+    on: true,
+    mainAgentId: "alpha",
+    other: "agent:beta",
+  });
+});
+
+test("a saved size that is not a usable number falls back to the default", async () => {
+  const memory = await loadLayoutMemory(
+    storage(
+      savedEntry({
+        main: {
+          on: true,
+          mainAgentId: "alpha",
+          other: null,
+          listShown: true,
+          arrangement: "diagonal",
+          stackedShare: "big",
+          sideShare: 7,
+          listWidth: -3,
+        },
+      }),
+    ),
+    scheduler(),
+  );
+  expect(memory.mainViews().get("one")).toEqual({
+    ...NO_MAIN_VIEW,
+    on: true,
+    mainAgentId: "alpha",
+  });
 });

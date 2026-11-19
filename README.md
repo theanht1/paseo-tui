@@ -65,7 +65,7 @@ The optional `fileEditor` setting (default `vim`) is the command that opens a fi
 }
 ```
 
-- `keys` maps an action to a key or a list of keys, replacing its defaults; `[]` unbinds it. Actions are named by their type plus arguments joined with `:`, for example `help`, `palette.open`, `pane.split:right`, `pane.focus:left`, `pane.select:3`, `tab.select:0`, `workspace.cycle:-1`, `sidebar.move:1`, `tab.move:-1`, `scroll.half:1`, `list.edge:top`; an unknown name prints the full list. Keys use the help popup's format: `x`, `X`, `Ctrl-x`, `Meta-x` (or `Alt-x`), `Cmd-x` / `Cmd-Shift-x` (or `Super-`), `Enter`, `Esc`, `Tab`, `Shift-Tab`, `Up`, `PgDn`, `F1`. A rebound action keeps its default modes, so prefix actions still follow the prefix and always-on actions (`tab.create`, `palette.open`) need a `Ctrl-`, `Meta-` or `Cmd-` key. Multi-key chords cannot be bound; `Ctrl-C`, `Z Q`, `g t` / `g T`, `Ctrl-w <dir>`, `Ctrl-w w` / `Ctrl-w Ctrl-w`, and `g` / `Z` / `Ctrl-w` in normal mode stay fixed. The help popup, status hints and Command Center show the effective keys.
+- `keys` maps an action to a key or a list of keys, replacing its defaults; `[]` unbinds it. Actions are named by their type plus arguments joined with `:`, for example `help`, `palette.open`, `pane.split:right`, `pane.focus:left`, `pane.select:3`, `tab.select:0`, `main.toggle`, `main.promote`, `workspace.cycle:-1`, `sidebar.move:1`, `tab.move:-1`, `scroll.half:1`, `list.edge:top`; an unknown name prints the full list. Keys use the help popup's format: `x`, `X`, `Ctrl-x`, `Meta-x` (or `Alt-x`), `Cmd-x` / `Cmd-Shift-x` (or `Super-`), `Enter`, `Esc`, `Tab`, `Shift-Tab`, `Up`, `PgDn`, `F1`. A rebound action keeps its default modes, so prefix actions still follow the prefix and always-on actions (`tab.create`, `palette.open`) need a `Ctrl-`, `Meta-` or `Cmd-` key. Multi-key chords cannot be bound; `Ctrl-C`, `Z Q`, `g t` / `g T`, `Ctrl-w <dir>`, `Ctrl-w w` / `Ctrl-w Ctrl-w`, and `g` / `Z` / `Ctrl-w` in normal mode stay fixed. The help popup, status hints and Command Center show the effective keys.
 - `theme` overrides colors with hex values (`#rgb`, `#rrggbb`, `#rrggbbaa`): top-level fields (`fg`, `muted`, `faint`, `accent`, `user`, `userBg`, `assistant`, `tool`, `reasoning`, `error`, `warn`, `success`, `border`, `borderFocused`, `selectionBg`, `cursorBg`, `cursorFg`, `codeBg`, `tabStripBg`, `tabBg`, `tabActiveBg`, `tabActiveFg`, `copySelectionBg`, `copySelectionFg`, `copyCursorBg`, `copyCursorFg`, and the label chip colors `labelViolet`, `labelSky`, `labelEmerald`, `labelOrange`, `labelPink`, `labelIndigo`, `labelTeal`, `labelRed`, `labelAmber`, `labelBlue`), `status` (`running`, `idle`, `error`, `attention`, `question`), `syntax` (highlight styles such as `keyword`, `string`, `comment`) and up to three `heading` levels. `NO_COLOR` still wins.
 
 The optional `usage` setting picks which provider meters the status bar shows, in the order listed: `true` keeps a provider's default window, an array of window, balance or detail ids shows exactly those, and `false` hides it. Without `usage`, every reporting provider shows its default window. The Command Center's "Provider usage" view still lists everything and ends each row with `id <provider>.<id>`, plus `· hidden` when `usage` leaves it out of the status bar:
@@ -80,7 +80,7 @@ The optional `usage` setting picks which provider meters the status bar shows, i
 }
 ```
 
-Each workspace remembers its split layout, the agent in each pane, zoom and the selected tab when you leave it, and again after a restart. Layouts are saved to `$XDG_STATE_HOME/paseo-tui/layouts.json` (else `~/.local/state/paseo-tui/layouts.json`); panes whose agents no longer exist are dropped on restore.
+Each workspace remembers its split layout, the agent in each pane, zoom, the selected tab and its [main view](#main-view) when you leave it, and again after a restart. Layouts are saved to `$XDG_STATE_HOME/paseo-tui/layouts.json` (else `~/.local/state/paseo-tui/layouts.json`); panes whose agents no longer exist are dropped on restore.
 
 Reorder the sidebar with `J` / `K` (the workspace under the cursor, within its project) and `}` / `{` (its project), and the tabs with `>` / `<` in a pane; `1`–`9` and `Alt-1`–`Alt-9` follow the new order. The daemon keeps no order, so it is saved in `$XDG_STATE_HOME/paseo-tui/order.json` (else `~/.local/state/paseo-tui/order.json`). Until you reorder a list it keeps its natural order; after that, new projects and tabs are added at the end and new workspaces at the top of their project. Moving is off while the sidebar is grouped by status (`S`) or filtered by label; clear the filter to reorder.
 
@@ -141,7 +141,8 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 
 | Context                    | Key                                        | Action                                             |
 | -------------------------- | ------------------------------------------ | -------------------------------------------------- |
-| Normal                     | `\`                                        | Toggle sidebar                                     |
+| Normal                     | `\`                                        | Toggle sidebar (in main view: the others list)     |
+| Normal                     | `M`                                        | Toggle main view                                   |
 | Normal                     | `Ctrl-C` twice within 2 s                  | Quit (warns about queued messages)                 |
 | Insert, search, palette    | `Ctrl-C`                                   | Leave the input, keeping the draft                 |
 | Normal                     | `?`                                        | Help                                               |
@@ -249,6 +250,10 @@ Right-click a workspace row for a menu of **Rename** (`r`), **Pin** / **Unpin** 
 
 Tool details include shell output (last 200 lines), file content (first 400 lines) and edit diffs. Unknown timeline types remain visible as `[type]`.
 
+### Prompt editor
+
+`Ctrl-G` in a prompt (or **Edit prompt in the file editor** in the Command Center) opens the prompt in an editor inside that agent's pane. It uses only the pane's size, in the single-pane layout, in a split and in main view, so the sidebar, the tab strip and the other panes stay on screen; prefix `z` zooms the pane if you want the whole area. The editor is the `fileEditor` command (default `vim`), running in a terminal on the agent's host on a private temp file under `/tmp`, which is removed afterwards; it is never listed as a tab. Saving and quitting puts the text in the prompt, and quitting with an error (`:cq`) keeps the prompt as it was. `Ctrl-]` returns to the TUI's keys while the editor stays open, and `i` goes back into it. It needs a daemon with `fsEntryOps`; without it the status line asks you to update the daemon.
+
 ## Split panes and search
 
 `Ctrl-B` is the default pane prefix in both normal and insert mode; inside tmux, use `--prefix C-a`. Prefix mode expires after 1500 ms, and an unbound key consumes it. Repeat the prefix in insert mode to insert its literal control character.
@@ -275,6 +280,46 @@ Search is a case-insensitive substring match over loaded history, including coll
 ### Copy mode
 
 Prefix `[` enters tmux-style copy mode over the pane's whole history, as in tmux with vi keys: `h` `j` `k` `l`, `w` `b` `e`, `0` `^` `$`, `g g` / `G`, `H` `M` `L`, `f` / `t` jumps, `/` `?` `n` `N` `*` `#` search, `Ctrl-u` / `Ctrl-d` paging, counts, and `v` / `V` / `Space` to start a selection. `y` or `Enter` copies to the system clipboard (and OSC 52, so it also works over SSH); `Esc` clears the selection, then leaves; `q` leaves at once. The mouse wheel scrolls, and selecting with the mouse copies too.
+
+## Main view
+
+A workspace with many tabs can pin one agent as its **main** agent. `M` (or **Toggle main view** in the Command Center) turns main view on for the open workspace: the main agent's pane takes the top of the screen, the **Others** list of every other tab sits bottom left, and the selected one runs live in the pane beside it. The sidebar is hidden while it is on. `M` again brings back the workspace's splits and the sidebar exactly as they were. Each workspace has its own main view; it is saved in `layouts.json` with the layout.
+
+```
+┌ main agent ──────────────────────────────────────┐
+│ …timeline…                                       │
+│ > prompt                                         │
+├ Others ─────────┬ selected tab ──────────────────┤
+│ ⠋ data check    │ …timeline…                     │
+│ ● feasibility   │                                │
+│ ? quick q       │ > prompt                       │
+└─────────────────┴────────────────────────────────┘
+```
+
+| Context     | Key                                         | Action                                                        |
+| ----------- | ------------------------------------------- | ------------------------------------------------------------- |
+| Normal      | `M`                                         | Turn main view on / off                                       |
+| Normal      | `\`                                         | Hide / show the Others list                                   |
+| Normal      | `Tab`, `Esc` in a pane                      | Focus the Others list (`Tab` again returns to the pane)       |
+| Others list | `j` / `k`, `g g` / `G`, `Ctrl-d` / `Ctrl-u` | Move the selection; the pane beside it follows                |
+| Others list | `Enter` / `l`                               | Focus the selected tab's pane                                 |
+| Normal      | `1`–`9`, `g t` / `g T`                      | Pick a row of the Others list by position / next and previous |
+| Prefix      | `h` / `j` / `k` / `l`, `o`                  | Move focus between main, the other pane and the list          |
+| Prefix      | `z`                                         | Expand the focused pane to the whole area / restore           |
+| Prefix      | `Space`                                     | Switch between stacked and side by side                       |
+| Mouse       | Drag a border between sections              | Resize main, the lower pane or the list                       |
+
+- **Which agent is main:** the first time you turn main view on, the workspace's oldest agent. After that it changes only when you promote another one, or when it is archived or closed (then the oldest remaining agent takes over). **Make main agent** in the Command Center promotes the focused agent, or the selected row when the list has focus; right-click a tab or a list row for **Make main** (`m`). Promoting swaps: the old main becomes the selected tab below. Promoting from the normal layout also turns main view on. There is no default key; bind one with `"keys": { "main.promote": "=" }`.
+- **The main pane only shows main.** Whatever opens a tab (the tab keys, the Command Center, a new agent, `U`) shows it in the lower pane. Subagents of the main agent open there too. Tab keys walk the Others list, so they never land on main.
+- **Read state:** an agent is marked read only when its pane has focus, so moving through the list clears nothing, and an agent that finishes while you type to main keeps its marker.
+- **Turning it on from a tab:** the tab you were on stays on screen, as main if it is the main agent, otherwise as the selected tab below. Turned on from the main agent's tab, the selection you left is kept.
+- **Terminals and tools** run in the lower pane, not over the whole screen: a terminal tab, the changes view (`g d`), the workspace editor (`g e`) and a file opened from a chat (`F`). Main stays visible above. Quitting a tool closes its tab and returns focus to the pane you started it from.
+- **Prompt editor (`Ctrl-G`):** opens inside the pane whose prompt you are editing (main's own pane, or the lower pane), as it does everywhere; see [Prompt editor](#prompt-editor).
+- **Full screen for one pane:** prefix `z` zooms the focused pane (main, or the lower pane with whatever it shows, a terminal included) to the whole area; prefix `z` again restores the layout.
+- **Close and rename** (`Z Q`, `r`) act on the selected row while the list has focus, otherwise on the focused pane's tab.
+- **Splits:** splitting and closing panes are refused with a hint; leave main view first.
+- **Side by side:** prefix `Space` (or **Main view: stacked / side by side** in the Command Center) puts main on the left and the selected tab on the right, and again to stack them. Side by side has no Others list, since it has no room for one: the right pane's tab strip lists every other tab instead, `Tab` switches between the two panes, and `\` only says the list needs the stacked arrangement.
+- **Sizes:** drag the border between main and the rest, or the list's right border, to resize. Main starts at about 60% of the rows (half the columns side by side) and the list at 28 columns; the list takes at most a third of the width and every section keeps a usable minimum. The arrangement and sizes are saved per workspace, and each arrangement keeps its own split.
 
 ## Command Center
 

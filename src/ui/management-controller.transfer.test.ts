@@ -88,6 +88,7 @@ function setup(
     branches: async () => ({ branches: ["main"], baseRef: "main" }),
     projects: { add: null, remove: null, directories: async () => [] },
     checkout,
+    files: null,
     forkContext: async (id) => ({
       type: "text",
       mimeType: "text/plain",

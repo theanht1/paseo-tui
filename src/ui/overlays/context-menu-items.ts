@@ -1,5 +1,5 @@
 import type { RenameTarget } from "../management-controller.js";
-import type { WorkspaceRow } from "../workspace/workspaces.js";
+import type { WorkspaceRow, WorkspaceTab } from "../workspace/workspaces.js";
 
 export interface MenuItem {
   id: string;
@@ -15,6 +15,9 @@ export interface MenuActions {
   /** The workspace's host has `workspacePinning`. */
   canPin(workspace: WorkspaceRow): boolean;
   setPinned(workspace: WorkspaceRow, pinned: boolean): void;
+  /** The tab is a live agent that is not already the workspace's main agent. */
+  canMakeMain(tab: WorkspaceTab): boolean;
+  makeMain(tab: WorkspaceTab): void;
 }
 
 /** The context menu's rows for a right-clicked target, in display order. */
@@ -29,7 +32,21 @@ export function menuItems(
     tone: "normal",
     run: actions.rename,
   };
-  if (target.kind === "tab") return [rename];
+  if (target.kind === "tab") {
+    const { tab } = target;
+    return actions.canMakeMain(tab)
+      ? [
+          rename,
+          {
+            id: "make-main",
+            title: "Make main",
+            shortcut: "m",
+            tone: "normal",
+            run: () => actions.makeMain(tab),
+          },
+        ]
+      : [rename];
+  }
   const { workspace } = target;
   const pinned = workspace.pinnedAt != null;
   return [

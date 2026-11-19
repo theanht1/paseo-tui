@@ -517,6 +517,10 @@ export function createMultiHost(
       const host = owner(workspace.id);
       return owned(host, await actions(host).openFile(workspace, editor));
     },
+    readHostFile: async (workspace, cwd, path) =>
+      actions(owner(workspace.id)).readHostFile(workspace, cwd, path),
+    removeHostFile: async (workspace, cwd, path) =>
+      actions(owner(workspace.id)).removeHostFile(workspace, cwd, path),
     renameWorkspace: async (workspace, title) =>
       actions(owner(workspace.id)).renameWorkspace(workspace, title),
     renameTab: async (tab, title) =>

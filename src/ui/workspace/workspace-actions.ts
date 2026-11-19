@@ -11,6 +11,7 @@ import type {
   AgentFeaturesPort,
   CheckoutPort,
   ForkAttachment,
+  HostFilesPort,
   ProjectPort,
 } from "../../connection/ports.js";
 import type { CreateAgentInput } from "../../state/ports.js";
@@ -61,10 +62,13 @@ export interface ManagementApi {
   projects: ProjectPort;
   checkout: CheckoutPort;
   forkContext: AgentFeaturesPort["forkContext"];
+  /** Text files on the host; null when the daemon lacks `fsEntryOps`. */
+  files: HostFilesPort | null;
 }
 function updateRequired(feature: string) {
   return Error(`Update the Paseo daemon to use ${feature}.`);
 }
+const PANE_PROMPT_FEATURE = "editing the prompt in a pane (fsEntryOps)";
 function requireCapability(supported: boolean, feature: string) {
   if (!supported) throw updateRequired(feature);
 }
@@ -216,6 +220,15 @@ export function createWorkspaceActions(
       );
       return api.createTerminal(workspace.id, editor);
     },
+    /** The text of a file on the workspace's host; null when it does not exist. */
+    async readHostFile(_workspace: WorkspaceRow, cwd: string, path: string) {
+      if (!api.files) throw updateRequired(PANE_PROMPT_FEATURE);
+      return api.files.read(cwd, path);
+    },
+    async removeHostFile(_workspace: WorkspaceRow, cwd: string, path: string) {
+      if (!api.files) throw updateRequired(PANE_PROMPT_FEATURE);
+      await api.files.remove(cwd, path);
+    },
     async renameWorkspace(workspace: WorkspaceRow, title: string) {
       requireCapability(
         capabilities.workspace,
@@ -294,6 +307,7 @@ export function managementApi(
     | "projects"
     | "checkout"
     | "forkContext"
+    | "files"
   >,
 ): ManagementApi {
   return {

@@ -101,7 +101,7 @@ export function AgentPane({
   drafts: PromptDrafts;
   completions?: CompletionPort;
   editPrompt?(text: string): Promise<string>;
-  /** Incremented to open the external editor on the prompt (Command Center action). */
+  /** Incremented to open the prompt in the file editor (Command Center action). */
   editRequest?: number;
   /** Subagent pill above the input; null when the agent has no parent or children. */
   subagents?: PaneSubagents | null;

@@ -1,13 +1,21 @@
 import { join } from "node:path";
 import type { PreferenceStorage } from "../agent/thinking-preference.js";
+import { type MainView, NO_MAIN_VIEW, sameMainView } from "./main-view.js";
 import { assign, type Layout, type LayoutNode, panes } from "./split-tree.js";
 
-/** Split trees, pane agents, zoom and the selected tab, per workspace, across restarts. */
+/** Split trees, pane agents, zoom, the selected tab and main view, per workspace, across restarts. */
 export interface LayoutMemory {
   /** The last selected tab key of each remembered workspace. */
   tabs(): ReadonlyMap<string, string>;
-  /** Remembers a workspace's layout; the write is debounced. */
-  record(workspaceId: string, layout: Layout, tab: string | null): void;
+  /** The remembered main view of each workspace that has one. */
+  mainViews(): ReadonlyMap<string, MainView>;
+  /** Remembers a workspace's split layout, tab and main view; the write is debounced. */
+  record(
+    workspaceId: string,
+    layout: Layout,
+    tab: string | null,
+    main: MainView,
+  ): void;
   /** The workspace's remembered layout without vanished agents, showing `tabAgentId`. */
   restore(
     workspaceId: string,
@@ -19,6 +27,7 @@ export interface LayoutMemory {
 interface Saved {
   layout: Layout;
   tab: string | null;
+  main: MainView;
 }
 export type Schedule = (run: () => void, ms: number) => () => void;
 export interface LayoutMemoryOptions {
@@ -65,6 +74,38 @@ function parseNode(value: unknown): LayoutNode | null {
   }
   return null;
 }
+/** A saved main view; anything else (older files have none) reads as off. */
+function parseMain(value: unknown): MainView {
+  if (
+    !isRecord(value) ||
+    typeof value.on !== "boolean" ||
+    !(value.mainAgentId === null || typeof value.mainAgentId === "string") ||
+    !(value.other === null || typeof value.other === "string") ||
+    typeof value.listShown !== "boolean"
+  )
+    return NO_MAIN_VIEW;
+  // Arrangement and sizes came later: a missing or unusable one reads as its default.
+  const share = (saved: unknown, fallback: number) =>
+    typeof saved === "number" && saved > 0 && saved < 1 ? saved : fallback;
+  return {
+    on: value.on,
+    mainAgentId: value.mainAgentId,
+    other: value.other,
+    listShown: value.listShown,
+    arrangement:
+      value.arrangement === "side" || value.arrangement === "stacked"
+        ? value.arrangement
+        : NO_MAIN_VIEW.arrangement,
+    stackedShare: share(value.stackedShare, NO_MAIN_VIEW.stackedShare),
+    sideShare: share(value.sideShare, NO_MAIN_VIEW.sideShare),
+    listWidth:
+      typeof value.listWidth === "number" &&
+      Number.isInteger(value.listWidth) &&
+      value.listWidth > 0
+        ? value.listWidth
+        : NO_MAIN_VIEW.listWidth,
+  };
+}
 function parseSaved(value: unknown): Saved | null {
   if (!isRecord(value) || !isRecord(value.layout)) return null;
   const { layout, tab } = value;
@@ -89,6 +130,7 @@ function parseSaved(value: unknown): Saved | null {
       nextId: Math.max(layout.nextId, ...numeric.map((n) => n + 1)),
     }),
     tab,
+    main: parseMain(value.main),
   };
 }
 function parseFile(text: string | null): Map<string, Saved> {
@@ -172,8 +214,14 @@ export async function loadLayoutMemory(
           tab === null ? [] : [[id, tab]],
         ),
       ),
-    record(workspaceId, layout, tab) {
-      const next = { layout, tab };
+    mainViews: () =>
+      new Map(
+        [...saved].flatMap(([id, { main }]): [string, MainView][] =>
+          sameMainView(main, NO_MAIN_VIEW) ? [] : [[id, main]],
+        ),
+      ),
+    record(workspaceId, layout, tab, main) {
+      const next = { layout, tab, main };
       const previous = saved.get(workspaceId);
       if (previous && JSON.stringify(previous) === JSON.stringify(next)) return;
       saved.delete(workspaceId);

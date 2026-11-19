@@ -298,7 +298,7 @@ export function PromptInput({
       {sending ? <text fg={foregroundProp(theme.fg)}>Sending…</text> : null}
       {editing ? (
         <text fg={foregroundProp(theme.muted)}>
-          Editing in external editor…
+          Editing in the file editor…
         </text>
       ) : null}
       <textarea

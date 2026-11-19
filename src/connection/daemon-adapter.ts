@@ -12,6 +12,7 @@ import type {
   DirectoryPort,
   DraftCommandConfig,
   HistoryPort,
+  HostFilesPort,
   HostInfoPort,
   ProjectPort,
   ProviderCatalogPort,
@@ -728,6 +729,41 @@ export function createWorkspacePinAdapter(
   return {
     async setPinned(id, pinned) {
       await daemon.setWorkspacePinned(id, pinned);
+    },
+  };
+}
+
+export interface HostFilesDaemon {
+  readFile(cwd: string, path: string): Promise<{ bytes: Uint8Array }>;
+  deleteFileEntry(input: {
+    cwd: string;
+    path: string;
+  }): Promise<{ success: boolean; error?: string | null | undefined }>;
+  getLastServerInfoMessage(): {
+    features?: { fsEntryOps?: boolean };
+  } | null;
+}
+/** Host files need `fsEntryOps` (file entries can be deleted); null without it. */
+export function createHostFilesAdapter(
+  daemon: HostFilesDaemon,
+): HostFilesPort | null {
+  if (daemon.getLastServerInfoMessage()?.features?.fsEntryOps !== true)
+    return null;
+  return {
+    async read(cwd, path) {
+      try {
+        const { bytes } = await daemon.readFile(cwd, path);
+        return new TextDecoder().decode(bytes);
+      } catch (error) {
+        // The daemon reports a missing file as the host's ENOENT message.
+        if (error instanceof Error && error.message.includes("ENOENT"))
+          return null;
+        throw error;
+      }
+    },
+    async remove(cwd, path) {
+      const result = await daemon.deleteFileEntry({ cwd, path });
+      if (!result.success) throw Error(result.error ?? "File delete failed");
     },
   };
 }

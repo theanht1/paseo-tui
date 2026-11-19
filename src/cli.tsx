@@ -50,11 +50,6 @@ import {
   parseNotifyStyle,
 } from "./ui/notify/terminal-notification.js";
 import {
-  editExternally,
-  nodeEditorFiles,
-  nodeEditorSpawn,
-} from "./ui/prompt/external-editor.js";
-import {
   createSyntaxStyle,
   createTheme,
   ThemeContext,
@@ -313,14 +308,6 @@ async function main() {
                         ),
                       );
                     }
-              }
-              editPrompt={(text, host) =>
-                editExternally(text, {
-                  env: process.env,
-                  host,
-                  files: nodeEditorFiles(),
-                  spawn: nodeEditorSpawn,
-                })
               }
               onExit={() => renderer.destroy()}
             />

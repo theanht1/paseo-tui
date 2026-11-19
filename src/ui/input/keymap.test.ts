@@ -89,7 +89,8 @@ test("sidebar and pane use the same table with different actions", () => {
     type: "scroll.lines",
     delta: 1,
   });
-  for (const b of BINDINGS)
+  // An action without a key (Make main agent) has no help row.
+  for (const b of BINDINGS.filter((binding) => binding.keys !== ""))
     expect(helpRows("Ctrl-B")).toContainEqual({
       section: b.global
         ? "any"
@@ -242,7 +243,7 @@ test("documented prompt keys stay typeable in insert mode", () => {
   expect(helpRows("Ctrl-B")).toContainEqual({
     section: "pane",
     keys: "Ctrl-G",
-    description: "Edit prompt in $VISUAL/$EDITOR",
+    description: "Edit prompt in the file editor",
   });
 });
 
@@ -295,8 +296,12 @@ test("every palette action is what its shortcut dispatches", () => {
   for (const entry of actions) {
     const expected =
       entry.action.type === "exit" ? { type: "quit" } : entry.action;
+    // An action without a key (Make main agent) is reached from the palette only.
     const bound = BINDINGS.filter(
-      (b) => !b.inert && JSON.stringify(b.action) === JSON.stringify(expected),
+      (b) =>
+        !b.inert &&
+        b.keys !== "" &&
+        JSON.stringify(b.action) === JSON.stringify(expected),
     );
     for (const binding of bound) {
       // Any one of a binding's alternatives (one may be shadowed by the prefix key).
@@ -618,4 +623,89 @@ test("Ctrl-w Ctrl-w cycles to the next pane like Ctrl-w w", () => {
       mode: normal,
       action: { type: "pane.next" },
     });
+});
+test("M toggles main view from the sidebar, the others list and a pane", () => {
+  for (const context of ["sidebar", "others", "pane"] as const)
+    expect(dispatch(normal, context, key("M")).action).toEqual({
+      type: "main.toggle",
+    });
+});
+test("the others list moves and opens with the sidebar's list keys", () => {
+  expect(dispatch(normal, "others", key("j")).action).toEqual({
+    type: "list.move",
+    delta: 1,
+  });
+  expect(dispatch(normal, "others", key("k")).action).toEqual({
+    type: "list.move",
+    delta: -1,
+  });
+  const first = dispatch(normal, "others", key("g"));
+  expect(dispatch(first.mode, "others", key("g")).action).toEqual({
+    type: "list.edge",
+    edge: "top",
+  });
+  expect(dispatch(normal, "others", key("G")).action).toEqual({
+    type: "list.edge",
+    edge: "bottom",
+  });
+  expect(dispatch(normal, "others", key("d", true)).action).toEqual({
+    type: "list.half",
+    dir: 1,
+  });
+  expect(dispatch(normal, "others", key("l")).action).toEqual({
+    type: "list.open",
+  });
+});
+test("sidebar-only workspace keys do nothing in the others list", () => {
+  for (const name of ["p", "m", "L", "J", "K"])
+    expect(dispatch(normal, "others", key(name)).action).toBeNull();
+});
+test("Make main agent has no default key but is in the Command Center and bindable", () => {
+  expect(paletteActions("Ctrl-B")).toContainEqual({
+    action: { type: "main.promote" },
+    title: "Make main agent",
+    shortcut: "",
+    keywords: ["main", "promote"],
+  });
+  expect(
+    helpRows("Ctrl-B").some((row) => row.description === "Make main agent"),
+  ).toBe(false);
+  const { bindings, errors } = applyKeyOverrides(
+    BINDINGS,
+    new Map([["main.promote", ["="]]]),
+  );
+  expect(errors).toEqual([]);
+  expect(
+    dispatch(normal, "pane", key("="), undefined, bindings).action,
+  ).toEqual({ type: "main.promote" });
+  expect(helpRows("Ctrl-B", bindings)).toContainEqual({
+    section: "any",
+    keys: "=",
+    description: "Make main agent",
+  });
+});
+test("the others list keys have their own help section", () => {
+  expect(helpRows("Ctrl-B")).toContainEqual({
+    section: "others",
+    keys: "j / Down",
+    description: "Next tab",
+  });
+});
+test("a stroke with no name runs nothing, although Make main agent has no key", () => {
+  // Alt-punctuation in the legacy encoding and unknown kitty codes parse to an empty name.
+  for (const context of ["sidebar", "others", "pane"] as const)
+    expect(dispatch(normal, context, key("")).action).toBeNull();
+  expect(shortcutFor({ type: "main.promote" }, BINDINGS, "Ctrl-B")).toBeNull();
+});
+test("prefix Space switches main view between stacked and side by side", () => {
+  expect(dispatch({ kind: "prefix" }, "pane", key("space")).action).toEqual({
+    type: "main.arrange",
+  });
+  expect(dispatch(normal, "pane", key("space")).action).toBeNull();
+  expect(paletteActions("Ctrl-B")).toContainEqual({
+    action: { type: "main.arrange" },
+    title: "Main view: stacked / side by side",
+    shortcut: "Ctrl-B space",
+    keywords: ["main", "arrange"],
+  });
 });

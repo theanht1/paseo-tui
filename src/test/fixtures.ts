@@ -158,6 +158,7 @@ export const NO_TRANSFER_API = {
     },
   },
   forkContext: null,
+  files: null,
 };
 export const NO_PROJECT_ACTIONS = {
   checkout: (): never => {
@@ -171,6 +172,12 @@ export const NO_PROJECT_ACTIONS = {
     throw Error("Unexpected createWorktree");
   },
   directories: async (): Promise<string[]> => [],
+  readHostFile: async (): Promise<never> => {
+    throw Error("Unexpected readHostFile");
+  },
+  removeHostFile: async (): Promise<never> => {
+    throw Error("Unexpected removeHostFile");
+  },
   addProject: async (): Promise<never> => {
     throw Error("Unexpected addProject");
   },

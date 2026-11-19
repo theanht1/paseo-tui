@@ -10,7 +10,12 @@ import {
 import { Spinner } from "./agent/WorkingIndicator.js";
 import type { UsageConfig } from "./config/user-config.js";
 import { BINDINGS } from "./input/bindings.js";
-import type { Binding, Context, Mode } from "./input/keymap.js";
+import {
+  type Binding,
+  type Context,
+  hasKey,
+  type Mode,
+} from "./input/keymap.js";
 import { foregroundProp, type Theme, ThemeContext } from "./render/theme.js";
 import { statusLine, truncateCells } from "./status-hints.js";
 import { usageMeters } from "./usage/usage-meters.js";
@@ -115,7 +120,9 @@ export function StatusBar({
   const hints = bindings
     .filter(
       (b) =>
-        b.modes.includes(mode.kind) && (!b.context || b.context === context),
+        hasKey(b) &&
+        b.modes.includes(mode.kind) &&
+        (!b.context || b.context === context),
     )
     .map((b) => `${b.keys} ${b.description}`);
   const usageSnapshot = useStore(usage);

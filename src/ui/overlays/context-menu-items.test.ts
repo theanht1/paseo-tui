@@ -13,9 +13,11 @@ const workspace: WorkspaceRow = {
   projectRootPath: "/repo",
 };
 const tab: WorkspaceTab = { kind: "agent", key: "agent:a", agent: agent("a") };
-function recorder(canPin = false) {
+function recorder(canPin = false, canMakeMain = false) {
   const events: string[] = [];
   const actions: MenuActions = {
+    canMakeMain: () => canMakeMain,
+    makeMain: (target) => events.push(`main ${target.key}`),
     rename: () => events.push("rename"),
     archive: (target) => events.push(`archive ${target.id}`),
     labels: (target) => events.push(`labels ${target.id}`),
@@ -60,4 +62,15 @@ it("lists only Rename for a tab", () => {
   expect(
     menuItems({ kind: "tab", tab }, actions).map((item) => item.id),
   ).toEqual(["rename"]);
+});
+
+it("offers Make main with m for a tab that can become the main agent", () => {
+  const { actions, events } = recorder(false, true);
+  const items = menuItems({ kind: "tab", tab }, actions);
+  expect(items.map((item) => [item.id, item.title, item.shortcut])).toEqual([
+    ["rename", "Rename", "r"],
+    ["make-main", "Make main", "m"],
+  ]);
+  for (const item of items) item.run();
+  expect(events).toEqual(["rename", "main agent:a"]);
 });
