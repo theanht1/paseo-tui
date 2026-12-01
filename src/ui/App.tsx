@@ -255,6 +255,7 @@ import {
 } from "./workspace/main-view-tabs.js";
 import type { NewWorkspaceMemory } from "./workspace/new-workspace-memory.js";
 import { OthersList } from "./workspace/OthersList.js";
+import { canReopen } from "./workspace/reopen.js";
 import { WorkspaceTabs } from "./workspace/WorkspaceTabs.js";
 import type { WorkspaceActions } from "./workspace/workspace-actions.js";
 import type { DirectorySnapshot } from "./workspace/workspace-directory.js";
@@ -1279,6 +1280,41 @@ export function App({
     else
       setLayout((l) => (current?.agentId ? clearAgent(l, current.agentId) : l));
   }
+  useEffect(() => {
+    if (openWorkspaceId) layouts?.recordOpen(openWorkspaceId);
+  }, [layouts, openWorkspaceId]);
+  /** The workspace open when the app last closed and its tab, until it reopens or you open another. */
+  const [reopenTarget] = useState(() => {
+    const id = layouts?.openWorkspace() ?? null;
+    return id ? { id, tab: layouts?.tabs().get(id) ?? null } : null;
+  });
+  const reopening = useRef(reopenTarget);
+  useEffect(() => {
+    const target = reopening.current;
+    if (target === null) return;
+    if (openWorkspaceId !== null) {
+      reopening.current = null;
+      return;
+    }
+    const workspace = workspaces.find((row) => row.id === target.id);
+    if (
+      !workspace ||
+      !canReopen(
+        target.tab,
+        workspaceTabs(
+          target.id,
+          flat,
+          visibleTerminals,
+          subagentTabs,
+          archivedList,
+          storedOrder,
+        ),
+      )
+    )
+      return;
+    reopening.current = null;
+    openWorkspace(workspace);
+  });
   const sidebarShown = sidebarVisible && !mainOn;
   const sidebarWidth = sidebarShown
     ? clampSidebarWidth(width, requestedWidth)
@@ -3027,6 +3063,11 @@ export function App({
             onPin={(workspace, pinned) => {
               manager.close();
               setPinned(workspace, pinned);
+            }}
+            readAction={readActionFor}
+            onMark={(workspace, kind) => {
+              manager.close();
+              markWorkspace(workspace, kind);
             }}
             canMakeMain={(tab) =>
               canBeMain(tab) &&

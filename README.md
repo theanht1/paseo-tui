@@ -80,7 +80,7 @@ The optional `usage` setting picks which provider meters the status bar shows, i
 }
 ```
 
-Each workspace remembers its split layout, the agent in each pane, zoom, the selected tab and its [main view](#main-view) when you leave it, and again after a restart. Layouts are saved to `$XDG_STATE_HOME/paseo-tui/layouts.json` (else `~/.local/state/paseo-tui/layouts.json`); panes whose agents no longer exist are dropped on restore.
+Each workspace remembers its split layout, the agent in each pane, zoom, the selected tab and its [main view](#main-view) when you leave it, and again after a restart. Layouts are saved to `$XDG_STATE_HOME/paseo-tui/layouts.json` (else `~/.local/state/paseo-tui/layouts.json`); panes whose agents no longer exist are dropped on restore. The workspace open when you quit is saved there too and reopens at the next start on the tab you had selected (an agent, terminal or subagent), with its layout. It waits until that tab, or the workspace's agents, are listed; if the tab is gone it opens the workspace's first tab, and if the workspace is gone, or you open another one first, nothing reopens.
 
 Reorder the sidebar with `J` / `K` (the workspace under the cursor, within its project) and `}` / `{` (its project), and the tabs with `>` / `<` in a pane; `1`–`9` and `Alt-1`–`Alt-9` follow the new order. The daemon keeps no order, so it is saved in `$XDG_STATE_HOME/paseo-tui/order.json` (else `~/.local/state/paseo-tui/order.json`). Until you reorder a list it keeps its natural order; after that, new projects and tabs are added at the end and new workspaces at the top of their project. Moving is off while the sidebar is grouped by status (`S`) or filtered by label; clear the filter to reorder.
 
@@ -244,11 +244,11 @@ The subagents popup and question prompt options take the same list keys as the h
 
 Click an agent to select it and click the selected row to open it. Click tool and reasoning headers to expand them; the mouse wheel scrolls the timeline.
 
-Right-click a workspace row for a menu of **Rename** (`r`), **Pin** / **Unpin** (`p`, when its host has `workspacePinning`), **Labels…** (`l`; edits the labels of the clicked workspace) and **Archive workspace** (`a`); right-click a tab for **Rename**. Move with `j` / `k` (or the arrow keys, `Ctrl-N` / `Ctrl-P`, `g g` / `G`), press `Enter` or a row's letter to run it, `Esc` or `q` to close.
+Right-click a workspace row for a menu of **Rename** (`r`), **Pin** / **Unpin** (`p`, when its host has `workspacePinning`), **Mark as read** / **Mark as unread** (`m`, the same toggle as `m` in the sidebar; hidden while the workspace is running or waiting on you), **Labels…** (`l`; edits the labels of the clicked workspace) and **Archive workspace** (`a`); right-click a tab for **Rename**. Move with `j` / `k` (or the arrow keys, `Ctrl-N` / `Ctrl-P`, `g g` / `G`), press `Enter` or a row's letter to run it, `Esc` or `q` to close.
 
 ### Timeline details
 
-Tool details include shell output (last 200 lines), file content (first 400 lines) and edit diffs. Unknown timeline types remain visible as `[type]`.
+Opening an agent loads the newest 200 rows of its history. Scrolling to the top (`g g`, the mouse wheel or `Ctrl-u`) loads the next 200 older rows above them while what you are reading stays in place, so you can scroll back to the first message; a history short enough to fit on screen keeps loading until it fills the pane or reaches the start. Tool details include shell output (last 200 lines), file content (first 400 lines) and edit diffs. Unknown timeline types remain visible as `[type]`.
 
 ### Prompt editor
 

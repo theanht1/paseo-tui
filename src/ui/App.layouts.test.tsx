@@ -165,3 +165,189 @@ it("separates sidebar sections with a full-width rule", async () => {
   );
   expect(rows[project - 1]?.slice(1, 33)).toMatch(/^─{32}$/);
 });
+
+it("reopens the workspace that was open when the app last closed", async () => {
+  const file = memoryFile();
+  const layouts = await loadLayoutMemory(file, manual);
+  const { app } = await setup(
+    agents,
+    24,
+    false,
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { layouts },
+  );
+  // Open workspace two, and show gamma there.
+  await press(app, ["j", "\r"]);
+  expect(app.lastFrame()).toContain("hello gamma");
+  await layouts.flush();
+
+  const restarted = await loadLayoutMemory(memoryFile(file.contents), manual);
+  const second = await setup(
+    agents,
+    24,
+    false,
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { layouts: restarted },
+  );
+  await settle();
+  expect(second.app.lastFrame()).toContain("hello gamma");
+  expect(second.app.lastFrame()).not.toContain("hello alpha");
+});
+
+it("opens nothing at startup when the remembered workspace is gone", async () => {
+  const layouts = await loadLayoutMemory(
+    memoryFile(JSON.stringify({ version: 1, workspaces: {}, open: "gone" })),
+    manual,
+  );
+  const { app } = await setup(
+    agents,
+    24,
+    false,
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { layouts },
+  );
+  await settle();
+  expect(app.lastFrame()).not.toContain("hello alpha");
+  await press(app, ["\r"]);
+  expect(app.lastFrame()).toContain("hello alpha");
+});
+
+function shellApi(): NonNullable<Parameters<typeof setup>[5]> {
+  const terminal = {
+    id: "shell",
+    current: () => null,
+    refresh: async () => null,
+    write: (data: string) => data.length,
+    sendKeys: () => 0,
+    capture: async () => ({
+      terminalId: "shell",
+      requestId: "r",
+      lines: ["shell ready"],
+      totalLines: 1,
+    }),
+    kill: async () => {},
+  };
+  return { ref: () => terminal };
+}
+async function restartWith(
+  keys: string[],
+  terminals?: NonNullable<Parameters<typeof setup>[5]>,
+) {
+  const file = memoryFile();
+  const layouts = await loadLayoutMemory(file, manual);
+  const first = await setup(
+    agents,
+    24,
+    false,
+    {},
+    undefined,
+    terminals,
+    undefined,
+    undefined,
+    { layouts },
+  );
+  await press(first.app, keys);
+  const before = first.app.lastFrame();
+  await layouts.flush();
+  const restarted = await loadLayoutMemory(memoryFile(file.contents), manual);
+  const second = await setup(
+    agents,
+    24,
+    false,
+    {},
+    undefined,
+    terminals,
+    undefined,
+    undefined,
+    { layouts: restarted },
+  );
+  await settle();
+  return { before, second };
+}
+
+it("reopens the agent tab that was selected in the open workspace", async () => {
+  const { before, second } = await restartWith(["\r", "g", "t"]);
+  expect(before).toContain("hello beta");
+  expect(before).not.toContain("hello alpha");
+  expect(second.app.lastFrame()).toContain("hello beta");
+  expect(second.app.lastFrame()).not.toContain("hello alpha");
+});
+
+it("reopens the terminal tab that was selected in the open workspace", async () => {
+  const { before, second } = await restartWith(
+    ["\r", "g", "t", "g", "t"],
+    shellApi(),
+  );
+  expect(before).toContain("shell ready");
+  await settle();
+  expect(second.app.lastFrame()).toContain("shell ready");
+  expect(second.app.lastFrame()).not.toContain("hello alpha");
+});
+
+it("waits for the remembered agent tab when the workspace's terminals list before its agents", async () => {
+  const layouts = await loadLayoutMemory(
+    memoryFile(
+      JSON.stringify({
+        version: 1,
+        workspaces: {
+          one: {
+            layout: {
+              root: { kind: "pane", id: "0", agentId: "beta" },
+              focusedId: "0",
+              zoomedId: null,
+              nextId: 1,
+            },
+            tab: "agent:beta",
+          },
+        },
+        open: "one",
+      }),
+    ),
+    manual,
+  );
+  const [alpha, beta, gamma] = agents;
+  if (!alpha || !beta || !gamma) throw Error("missing fixtures");
+  const harness = await setup(
+    [gamma],
+    24,
+    false,
+    {},
+    undefined,
+    shellApi(),
+    undefined,
+    undefined,
+    { layouts },
+  );
+  harness.addWorkspace({
+    id: "one",
+    projectId: "repo",
+    projectRootPath: "/repo",
+    activityAt: null,
+    statusEnteredAt: null,
+    pinnedAt: null,
+    workspaceDirectory: "/repo/one",
+    name: "/repo/one",
+  });
+  harness.setTerminals([
+    { id: "shell", workspaceId: "one", cwd: "/repo/one", name: "Shell" },
+  ]);
+  await settle();
+  expect(harness.app.lastFrame()).not.toContain("shell ready");
+  for (const agent of [alpha, beta])
+    harness.agentsPort.handler?.({ kind: "upsert", agent });
+  await settle();
+  expect(harness.app.lastFrame()).toContain("hello beta");
+  expect(harness.app.lastFrame()).not.toContain("shell ready");
+});

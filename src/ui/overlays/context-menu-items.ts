@@ -1,3 +1,4 @@
+import type { ReadAction } from "../agent/read-state.js";
 import type { RenameTarget } from "../management-controller.js";
 import type { WorkspaceRow, WorkspaceTab } from "../workspace/workspaces.js";
 
@@ -15,6 +16,9 @@ export interface MenuActions {
   /** The workspace's host has `workspacePinning`. */
   canPin(workspace: WorkspaceRow): boolean;
   setPinned(workspace: WorkspaceRow, pinned: boolean): void;
+  /** Mark as read or unread for the workspace's status, or null when neither applies. */
+  readAction(workspace: WorkspaceRow): ReadAction | null;
+  mark(workspace: WorkspaceRow, kind: ReadAction["kind"]): void;
   /** The tab is a live agent that is not already the workspace's main agent. */
   canMakeMain(tab: WorkspaceTab): boolean;
   makeMain(tab: WorkspaceTab): void;
@@ -49,6 +53,7 @@ export function menuItems(
   }
   const { workspace } = target;
   const pinned = workspace.pinnedAt != null;
+  const read = actions.readAction(workspace);
   return [
     rename,
     ...(actions.canPin(workspace)
@@ -59,6 +64,17 @@ export function menuItems(
             shortcut: "p",
             tone: "normal" as const,
             run: () => actions.setPinned(workspace, !pinned),
+          },
+        ]
+      : []),
+    ...(read
+      ? [
+          {
+            id: "read",
+            title: read.title,
+            shortcut: "m",
+            tone: "normal" as const,
+            run: () => actions.mark(workspace, read.kind),
           },
         ]
       : []),

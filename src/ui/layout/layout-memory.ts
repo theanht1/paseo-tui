@@ -3,8 +3,12 @@ import type { PreferenceStorage } from "../agent/thinking-preference.js";
 import { type MainView, NO_MAIN_VIEW, sameMainView } from "./main-view.js";
 import { assign, type Layout, type LayoutNode, panes } from "./split-tree.js";
 
-/** Split trees, pane agents, zoom, the selected tab and main view, per workspace, across restarts. */
+/** Split trees, pane agents, zoom, the selected tab and main view, per workspace, and the open workspace, across restarts. */
 export interface LayoutMemory {
+  /** The workspace that was open last, to reopen at startup. */
+  openWorkspace(): string | null;
+  /** Remembers the open workspace; the write is debounced. */
+  recordOpen(workspaceId: string): void;
   /** The last selected tab key of each remembered workspace. */
   tabs(): ReadonlyMap<string, string>;
   /** The remembered main view of each workspace that has one. */
@@ -133,22 +137,27 @@ function parseSaved(value: unknown): Saved | null {
     main: parseMain(value.main),
   };
 }
-function parseFile(text: string | null): Map<string, Saved> {
+function parseFile(text: string | null): {
+  saved: Map<string, Saved>;
+  open: string | null;
+} {
   const saved = new Map<string, Saved>();
-  if (text === null) return saved;
+  const none = { saved, open: null };
+  if (text === null) return none;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return saved;
+    return none;
   }
   if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.workspaces))
-    return saved;
+    return none;
   for (const [id, entry] of Object.entries(parsed.workspaces)) {
     const value = parseSaved(entry);
     if (value) saved.set(id, value);
   }
-  return saved;
+  // Files written before the open workspace was kept have none.
+  return { saved, open: typeof parsed.open === "string" ? parsed.open : null };
 }
 
 function leafIds(node: LayoutNode): string[] {
@@ -195,7 +204,9 @@ export async function loadLayoutMemory(
   storage: PreferenceStorage,
   { schedule, delayMs = 500, limit = 100 }: LayoutMemoryOptions,
 ): Promise<LayoutMemory> {
-  const saved = parseFile(await storage.read());
+  const file = parseFile(await storage.read());
+  const { saved } = file;
+  let open = file.open;
   let cancel: (() => void) | null = null;
   let pending = Promise.resolve();
   function write() {
@@ -203,11 +214,18 @@ export async function loadLayoutMemory(
     const contents = `${JSON.stringify({
       version: 1,
       workspaces: Object.fromEntries(saved),
+      open,
     })}\n`;
     pending = pending.catch(() => {}).then(() => storage.write(contents));
     void pending.catch(() => {});
   }
   return {
+    openWorkspace: () => open,
+    recordOpen(workspaceId) {
+      if (workspaceId === open) return;
+      open = workspaceId;
+      if (!cancel) cancel = schedule(write, delayMs);
+    },
     tabs: () =>
       new Map(
         [...saved].flatMap(([id, { tab }]): [string, string][] =>

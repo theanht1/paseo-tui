@@ -13,6 +13,7 @@ import {
   toolGlyph,
   toolSummary,
 } from "./blocks.js";
+import { toolDetailText, toolError } from "./tool-detail.js";
 
 /** A block's text as the pane draws it: collapsed blocks give their summary line only. */
 export function blockCopyText(block: Block, expanded: boolean): string {
@@ -27,11 +28,12 @@ export function blockCopyText(block: Block, expanded: boolean): string {
     case "tool": {
       const { call } = block;
       const header = `${toolGlyph(call.status)} ${call.name} ${toolSummary(call.detail).replace(/\s+/g, " ")}`;
+      const error = toolError(call);
       return body(
         header.trimEnd(),
-        call.detail.type === "shell"
-          ? `$ ${call.detail.command}\n${call.detail.output ?? ""}`.trimEnd()
-          : blockText(block).slice(call.name.length + 1),
+        error
+          ? `${toolDetailText(call.detail)}\n! ${error}`
+          : toolDetailText(call.detail),
       );
     }
     case "plan":

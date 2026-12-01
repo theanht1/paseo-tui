@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { agent } from "../../test/fixtures.js";
+import type { ReadAction } from "../agent/read-state.js";
 import type { WorkspaceRow, WorkspaceTab } from "../workspace/workspaces.js";
 import { type MenuActions, menuItems } from "./context-menu-items.js";
 
@@ -13,7 +14,11 @@ const workspace: WorkspaceRow = {
   projectRootPath: "/repo",
 };
 const tab: WorkspaceTab = { kind: "agent", key: "agent:a", agent: agent("a") };
-function recorder(canPin = false, canMakeMain = false) {
+function recorder(
+  canPin = false,
+  canMakeMain = false,
+  read: ReadAction | null = null,
+) {
   const events: string[] = [];
   const actions: MenuActions = {
     canMakeMain: () => canMakeMain,
@@ -22,6 +27,8 @@ function recorder(canPin = false, canMakeMain = false) {
     archive: (target) => events.push(`archive ${target.id}`),
     labels: (target) => events.push(`labels ${target.id}`),
     canPin: () => canPin,
+    readAction: () => read,
+    mark: (target, kind) => events.push(`${kind} ${target.id}`),
     setPinned: (target, pinned) =>
       events.push(`${pinned ? "pin" : "unpin"} ${target.id}`),
   };
@@ -73,4 +80,27 @@ it("offers Make main with m for a tab that can become the main agent", () => {
   ]);
   for (const item of items) item.run();
   expect(events).toEqual(["rename", "main agent:a"]);
+});
+
+it("offers the workspace's Mark as read or Mark as unread with m", () => {
+  const read = recorder(false, false, { kind: "read", title: "Mark as read" });
+  const items = menuItems({ kind: "workspace", workspace }, read.actions);
+  expect(items.map((item) => [item.title, item.shortcut])).toEqual([
+    ["Rename", "r"],
+    ["Mark as read", "m"],
+    ["Labels…", "l"],
+    ["Archive workspace", "a"],
+  ]);
+  items.find((item) => item.id === "read")?.run();
+  const unread = recorder(false, false, {
+    kind: "unread",
+    title: "Mark as unread",
+  });
+  menuItems({ kind: "workspace", workspace }, unread.actions)
+    .find((item) => item.title === "Mark as unread")
+    ?.run();
+  expect([...read.events, ...unread.events]).toEqual([
+    "read one",
+    "unread one",
+  ]);
 });

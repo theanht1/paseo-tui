@@ -261,3 +261,26 @@ test("a saved size that is not a usable number falls back to the default", async
     mainAgentId: "alpha",
   });
 });
+
+test("remembers the open workspace across a restart", async () => {
+  const timer = scheduler();
+  const file = storage();
+  const memory = await loadLayoutMemory(file, timer);
+  expect(memory.openWorkspace()).toBeNull();
+  memory.recordOpen("one");
+  memory.recordOpen("two");
+  await memory.flush();
+  expect(file.writes).toHaveLength(1);
+  const restarted = await loadLayoutMemory(storage(file.writes[0]), timer);
+  expect(restarted.openWorkspace()).toBe("two");
+  restarted.recordOpen("two");
+  expect(timer.scheduled).toBe(false);
+});
+
+test("reads no open workspace from a file written before it was kept", async () => {
+  const memory = await loadLayoutMemory(
+    storage(JSON.stringify({ version: 1, workspaces: {} })),
+    scheduler(),
+  );
+  expect(memory.openWorkspace()).toBeNull();
+});

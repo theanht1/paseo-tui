@@ -822,3 +822,89 @@ it("says why a live session's workspace could not be restored", async () => {
     "Could not restore workspace fw-fix: The worktree directory no longer exists",
   );
 });
+
+/** 300 prompts, one block each; only the newest 50 load at first. */
+async function longSession() {
+  const harness = await setup(
+    agents,
+    24,
+    false,
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {},
+    () =>
+      Array.from(
+        { length: 300 },
+        (_, index): AgentTimelineItem => ({
+          type: "user_message",
+          text: `prompt number ${index}`,
+        }),
+      ),
+    () => ({ tail: 50, search: false }),
+  );
+  harness.app.stdin.write("\r");
+  await settleUntil(harness.app.lastFrame, "prompt number 299");
+  return harness;
+}
+function rowOf(test: Awaited<ReturnType<typeof setup>>["test"], key: string) {
+  return test.renderer.root.findDescendantById(key)?.y ?? null;
+}
+
+it("pages older history in when the timeline is scrolled to the top, keeping its place", async () => {
+  const { app, test, ports } = await longSession();
+  expect(ports.get("alpha")?.olderFetches).toEqual([]);
+  for (const key of ["g", "g"]) {
+    app.stdin.write(key);
+    await settle();
+  }
+  await settleUntil(app.lastFrame, "prompt number 250");
+  await settle();
+  expect(ports.get("alpha")?.olderFetches).toEqual([251]);
+  // The first prompt loaded before stays where it was; the older page sits above it.
+  const firstLoaded = rowOf(test, "user:251");
+  expect(firstLoaded).not.toBeNull();
+  expect(app.lastFrame()).toContain("prompt number 250");
+  expect(app.lastFrame()).not.toContain("prompt number 249");
+  for (let page = 0; page < 3; page++)
+    for (const key of ["g", "g"]) {
+      app.stdin.write(key);
+      await settle();
+    }
+  await settleUntil(app.lastFrame, "prompt number 0");
+  expect(app.lastFrame()).toContain("prompt number 0");
+});
+
+it("pages older history in when the loaded tail fits on screen", async () => {
+  // The newest 50 rows are one streamed reply: a single short block, nothing to scroll.
+  const { app, ports } = await setup(
+    agents,
+    24,
+    false,
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {},
+    () => [
+      ...Array.from(
+        { length: 250 },
+        (_, index): AgentTimelineItem => ({
+          type: "user_message",
+          text: `prompt number ${index}`,
+        }),
+      ),
+      ...Array.from(
+        { length: 50 },
+        (): AgentTimelineItem => ({ type: "assistant_message", text: "ok " }),
+      ),
+    ],
+    () => ({ tail: 50, search: false }),
+  );
+  app.stdin.write("\r");
+  await settleUntil(app.lastFrame, "prompt number 249");
+  expect(ports.get("alpha")?.olderFetches).toEqual([251]);
+});

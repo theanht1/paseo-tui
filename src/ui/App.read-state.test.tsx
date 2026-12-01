@@ -142,6 +142,27 @@ it("hides Mark as unread when the daemon cannot do it", async () => {
   expect(calls).toEqual([]);
 });
 
+it("marks a workspace read or unread from its right-click menu", async () => {
+  const { app, test, calls } = await open([alpha(UNREAD), beta(), gamma()]);
+  async function menu(id: string) {
+    const row = test.renderer.root.findDescendantById(`workspace:${id}`);
+    if (!row) throw Error(`Missing workspace ${id}`);
+    await test.mockMouse.click(row.x + 2, row.y, 2);
+    await settle();
+  }
+  await menu("one");
+  expect(app.lastFrame()).toContain("Mark as read");
+  app.stdin.write("m");
+  await settle();
+  expect(calls).toEqual(["read one"]);
+  expect(test.renderer.root.findDescendantById("context-read")).toBeFalsy();
+  await menu("two");
+  expect(app.lastFrame()).toContain("Mark as unread");
+  app.stdin.write("m");
+  await settle();
+  expect(calls).toEqual(["read one", "unread two"]);
+});
+
 it("shows the daemon's refusal in the status line", async () => {
   const { app } = await open(undefined, {
     error: new Error("Workspace has no finished agent to mark unread: one"),

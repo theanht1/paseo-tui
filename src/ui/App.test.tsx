@@ -585,6 +585,44 @@ it("renders markdown and expands shell output with o", async () => {
   expect(app.lastFrame()).toContain("secret output");
 });
 
+it("expands a generic tool call to its input, output and error", async () => {
+  const { app, ports } = await setup();
+  app.stdin.write("\r");
+  await settle();
+  const port = ports.get("alpha");
+  if (!port) throw new Error("missing port");
+  port.handler?.({
+    agentId: "alpha",
+    epoch: "epoch",
+    seq: 4,
+    timestamp: "2026-11-03T00:00:00Z",
+    event: {
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "tool_call",
+        callId: "m",
+        name: "mcp__linear__get_issue",
+        status: "failed",
+        error: { message: "rate limited" },
+        detail: {
+          type: "unknown",
+          input: { issue: "LIN-42" },
+          output: null,
+        },
+      },
+    },
+  });
+  await settleUntil(() => app.lastFrame(), "mcp__linear__get_issue");
+  expect(app.lastFrame()).not.toContain("LIN-42");
+  app.stdin.write("}");
+  await settle();
+  app.stdin.write("o");
+  await settle();
+  expect(app.lastFrame()).toContain("LIN-42");
+  expect(app.lastFrame()).toContain("rate limited");
+});
+
 it("toggles the sidebar while retaining the open timeline", async () => {
   const { app } = await setup();
   app.stdin.write("\r");

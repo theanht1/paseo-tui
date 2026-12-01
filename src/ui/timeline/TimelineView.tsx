@@ -1,6 +1,9 @@
 import { extname } from "node:path";
 import type { PaseoAgent } from "@getpaseo/client";
-import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
+import type {
+  ToolCallDetail,
+  ToolCallTimelineItem,
+} from "@getpaseo/protocol/agent-types";
 import {
   type BoxRenderable,
   type CliRenderer,
@@ -8,7 +11,6 @@ import {
   TextAttributes,
 } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import { createTwoFilesPatch } from "diff";
 import {
   type Ref,
   useCallback,
@@ -78,6 +80,7 @@ import {
 } from "./history-search.js";
 import { promptTarget } from "./prompt-jump.js";
 import { findMatches } from "./search.js";
+import { editPatch, toolDetailText, toolError } from "./tool-detail.js";
 
 function code(text: string, lang = "") {
   const fence = "`".repeat(
@@ -91,7 +94,20 @@ function capped(text: string, limit: number, tail = false) {
     ? `… ${lines.length - limit} ${tail ? "earlier" : "more"} lines\n${(tail ? lines.slice(-limit) : lines.slice(0, limit)).join("\n")}`
     : text;
 }
-function ToolDetail({ detail }: { detail: ToolCallDetail }) {
+function ToolDetail({ call }: { call: ToolCallTimelineItem }) {
+  const context = useContext(ThemeContext);
+  if (!context) throw Error("ThemeContext required");
+  const error = toolError(call);
+  return (
+    <box flexDirection="column">
+      <ToolDetailBody detail={call.detail} />
+      {error ? (
+        <text fg={foregroundProp(context.theme.error)}>! {error}</text>
+      ) : null}
+    </box>
+  );
+}
+function ToolDetailBody({ detail }: { detail: ToolCallDetail }) {
   const context = useContext(ThemeContext);
   if (!context) throw Error("ThemeContext required");
   switch (detail.type) {
@@ -105,16 +121,7 @@ function ToolDetail({ detail }: { detail: ToolCallDetail }) {
         </box>
       );
     case "edit": {
-      const patch =
-        detail.unifiedDiff ??
-        (detail.oldString !== undefined && detail.newString !== undefined
-          ? createTwoFilesPatch(
-              detail.filePath,
-              detail.filePath,
-              detail.oldString,
-              detail.newString,
-            )
-          : null);
+      const patch = editPatch(detail);
       return patch ? (
         <diff
           diff={patch}
@@ -133,34 +140,26 @@ function ToolDetail({ detail }: { detail: ToolCallDetail }) {
     }
     case "read":
     case "write":
-      return (
+      return detail.content ? (
         <Markdown
           text={code(
-            capped(detail.content ?? "", 400),
+            capped(detail.content, 400),
             extname(detail.filePath).slice(1),
           )}
         />
+      ) : (
+        <text fg={foregroundProp(context.theme.fg)}>{detail.filePath}</text>
       );
-    case "search":
-      return (
-        <text fg={foregroundProp(context.theme.fg)}>
-          {detail.query}
-          {"\n"}
-          {detail.content}
-        </text>
-      );
-    case "fetch":
-      return <text fg={foregroundProp(context.theme.fg)}>{detail.url}</text>;
     case "plan":
       return <Markdown text={detail.text} />;
     case "plain_text":
       return <Markdown text={detail.text ?? detail.label ?? ""} />;
-    case "sub_agent":
-      return (
-        <text fg={foregroundProp(context.theme.fg)}>{detail.description}</text>
-      );
     default:
-      return null;
+      return (
+        <text fg={foregroundProp(context.theme.fg)}>
+          {capped(toolDetailText(detail), 400)}
+        </text>
+      );
   }
 }
 function filePath(detail: ToolCallDetail): string | null {
@@ -269,7 +268,7 @@ function BlockBody({
               toolSummary(block.call.detail).replace(/\s+/g, " ")
             )}
           </text>
-          {expanded ? <ToolDetail detail={block.call.detail} /> : null}
+          {expanded ? <ToolDetail call={block.call} /> : null}
         </box>
       );
     }
@@ -521,6 +520,43 @@ export function TimelineView({
   }, [copying]);
   const olderRef = useRef(store.older);
   olderRef.current = store.older;
+  /** An older page is loading above the timeline. */
+  const paging = useRef(false);
+  /** Pages older history in above the top block, which stays where it is on screen. */
+  const pageOlder = useCallback(function pageOlder() {
+    const box = scroll.current;
+    const older = olderRef.current;
+    const first = current.current.blocks[0];
+    if (!box || !older || !first || paging.current) return;
+    const node = box.content.findDescendantById(first.key);
+    const release = node ? box.anchor(node) : () => {};
+    paging.current = true;
+    older()
+      .catch(() => false)
+      .then(() => {
+        paging.current = false;
+        // Hold the place through the layout of the rows just added.
+        box.afterLayout(release);
+      });
+  }, []);
+  useEffect(() => {
+    const bar = scroll.current?.verticalScrollBar;
+    if (!bar) return;
+    bar.onChange = (position) => {
+      if (position <= 0) pageOlder();
+    };
+    return () => {
+      bar.onChange = null;
+    };
+  }, [pageOlder]);
+  useEffect(() => {
+    const box = scroll.current;
+    if (!box || blocks.length === 0) return;
+    // Nothing to scroll yet (a short tail): there is no top to reach, so page in now.
+    box.afterLayout(() => {
+      if (box.scrollHeight <= box.viewport.height) pageOlder();
+    });
+  }, [blocks, pageOlder]);
   /** The width and first block of the copy document, to rebuild it when history pages in. */
   const copyLayout = useRef<{ width: number; first: string | null }>({
     width: 1,
