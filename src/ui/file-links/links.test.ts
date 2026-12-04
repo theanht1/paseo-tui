@@ -99,6 +99,27 @@ describe("linkifyMarkdown", () => {
       "src/__init__.py",
     );
   });
+  it("rewrites Gemini file:// markdown links to label plus line range", () => {
+    const text =
+      "In [agent_login.ts](file:///repo/src/auth/agent_login.ts#L122-L146), [`bmt_connect.ts`](file:///repo/src/auth/bmt_connect.ts#L136), [plain.ts](file:///repo/src/plain.ts), [kept.ts:10-20](file:///repo/src/kept.ts#L10-L20), and [missing.ts](file:///repo/lib/missing.ts#L1).";
+    expect(linkifyMarkdown(text, "/repo", isFile)).toBe(
+      "In [agent_login.ts:122-146](agent_login.ts:122-146), [bmt_connect.ts:136](bmt_connect.ts:136), [plain.ts](plain.ts), [kept.ts:10-20](kept.ts:10-20), and [missing.ts](file:///repo/lib/missing.ts#L1).",
+    );
+  });
+  it("rewrites plain-text label (file://...) and bare file:// URIs", () => {
+    const text =
+      "In agent_login.ts (file:///repo/src/auth/agent_login.ts#L122-L146), (bmt_connect.ts (file:///repo/src/auth/bmt_connect.ts#L136-L141)), and see file:///repo/src/other.ts#L9.";
+    expect(linkifyMarkdown(text, "/repo", isFile)).toBe(
+      "In [agent_login.ts:122-146](agent_login.ts:122-146), ([bmt_connect.ts:136-141](bmt_connect.ts:136-141)), and see [src/other.ts:9](src/other.ts:9).",
+    );
+  });
+  it("handles markdown file links whose labels contain spaces or parens", () => {
+    const text =
+      "See [the login handler](file:///repo/src/auth/agent_login.ts#L122-L146) and [agent_login.ts (lines 122-146)](file:///repo/src/auth/agent_login.ts#L122-L146).";
+    expect(linkifyMarkdown(text, "/repo", isFile)).toBe(
+      "See [the login handler:122-146](<the login handler:122-146>) and [agent_login.ts (lines 122-146)](<agent_login.ts (lines 122-146)>).",
+    );
+  });
 });
 
 describe("fileResolver", () => {
@@ -176,6 +197,168 @@ describe("chat links", () => {
       kind: "file",
       path: "/repo/src/a.ts",
       line: 3,
+    });
+  });
+
+  it("extracts and resolves Gemini markdown and plain-text file:// links", () => {
+    const cwd = "/Users/anhmai/.paseo/worktrees/1dk3muxs/clumsy-gorilla";
+    const loginPath = `${cwd}/apps/api/src/services/integrations/loadboard_auth/agent_login.ts`;
+    const bmtPath = `${cwd}/apps/api/src/services/integrations/loadboard_auth/bmt_connect.ts`;
+    const tsPath = `${cwd}/apps/bookmytruck/components/brokers/partner-boards/truckstop_connect.ts`;
+    const geminiChat = toBlocks(
+      [
+        {
+          type: "assistant_message" as const,
+          text:
+            `In [agent_login.ts](file://${loginPath}#L122-L146), ` +
+            `([bmt_connect.ts](file://${bmtPath}#L136-L141)), ` +
+            `and (truckstop_connect.ts (file://${tsPath}#L171-L176)). ` +
+            `Also [agent_login.ts](file://${loginPath}).`,
+        },
+      ].map((item, index) => ({ seq: index + 1, item })),
+    );
+    const links = timelineLinks(geminiChat, cwd);
+    expect(links.map((l) => [l.path, l.line, l.raw])).toEqual([
+      [loginPath, 122, "agent_login.ts:122-146"],
+      [bmtPath, 136, "bmt_connect.ts:136-141"],
+      [tsPath, 171, "truckstop_connect.ts:171-176"],
+      [loginPath, null, "agent_login.ts"],
+    ]);
+    const existing = new Set([loginPath, bmtPath, tsPath]);
+    const geminiResolver = fileResolver(links, cwd, (path) =>
+      existing.has(path),
+    );
+    const rendered =
+      "In agent_login.ts:122-146, (bmt_connect.ts:136-141), and (truckstop_connect.ts:171-176). Also agent_login.ts.";
+    expect(
+      geminiResolver
+        .linksIn(rendered)
+        .map((s) => [
+          s.raw,
+          s.link.kind === "file" ? s.link.path : "",
+          s.link.kind === "file" ? s.link.line : null,
+        ]),
+    ).toEqual([
+      ["agent_login.ts:122-146", loginPath, 122],
+      ["bmt_connect.ts:136-141", bmtPath, 136],
+      ["truckstop_connect.ts:171-176", tsPath, 171],
+      ["agent_login.ts", loginPath, null],
+    ]);
+    expect(
+      geminiResolver.resolveAt(
+        `In [agent_login.ts](file://${loginPath}#L122-L146)`,
+        6,
+      ),
+    ).toMatchObject({ kind: "file", path: loginPath, line: 122 });
+    expect(
+      geminiResolver.resolveAt(
+        `In truckstop_connect.ts (file://${tsPath}#L171-L176)`,
+        6,
+      ),
+    ).toMatchObject({ kind: "file", path: tsPath, line: 171 });
+    // A basename label must not hijack a full path ending in that basename.
+    const fullPathLine = `Edit apps/api/src/services/integrations/loadboard_auth/agent_login.ts`;
+    expect(geminiResolver.linksIn(fullPathLine).map((s) => s.raw)).toEqual([
+      "apps/api/src/services/integrations/loadboard_auth/agent_login.ts",
+    ]);
+  });
+
+  it("supports Claude, Codex, and Gemini formats together, including label-only line numbers", () => {
+    const cwd = "/repo";
+    const client = `${cwd}/apps/api/src/lib/external_loadboards/clients/truckstop_external_load_board_client.ts`;
+    const other = `${cwd}/apps/api/src/other.ts`;
+    const mixed = toBlocks(
+      [
+        {
+          type: "assistant_message" as const,
+          text:
+            "Claude: `apps/api/src/lib/external_loadboards/clients/truckstop_external_load_board_client.ts:246`. " +
+            `Codex: [apps/api/src/other.ts:12](${other}) and [other.ts](${other}#L18-L22). ` +
+            `Gemini: [truckstop_external_load_board_client.ts](file://${client}#L246-L260).`,
+        },
+      ].map((item, index) => ({ seq: index + 1, item })),
+    );
+    const links = timelineLinks(mixed, cwd);
+    expect(links.map((l) => [l.path, l.line, l.raw])).toEqual([
+      [
+        client,
+        246,
+        "apps/api/src/lib/external_loadboards/clients/truckstop_external_load_board_client.ts:246",
+      ],
+      [other, 12, "apps/api/src/other.ts:12"],
+      [other, 18, "other.ts:18-22"],
+      [client, 246, "truckstop_external_load_board_client.ts:246-260"],
+    ]);
+  });
+
+  it("detects and resolves file paths, labels, and URLs wrapped across screen rows", () => {
+    const cwd = "/repo";
+    const client = `${cwd}/apps/api/src/lib/external_loadboards/clients/truckstop_external_load_board_client.ts`;
+    const wrappedChat = toBlocks(
+      [
+        {
+          type: "assistant_message" as const,
+          text:
+            "- **Their equipment types can't match:** `mapTruckstopEquipmentCode` in " +
+            "`apps/api/src/lib/external_loadboards/clients/truckstop_external_load_board_client.ts:246` only returns. " +
+            `See [the login handler](file://${client}#L12-L20) and https://example.com/docs/ and https://github.com/org/repo/pull/1234/files.`,
+        },
+      ].map((item, index) => ({ seq: index + 1, item })),
+    );
+    const wrappedResolver = fileResolver(
+      timelineLinks(wrappedChat, cwd),
+      cwd,
+      (path) => path === client,
+      markdownUrlLabels(wrappedChat),
+    );
+    const rows = [
+      " - Their equipment types can't match: every search asked for FLATBED_HOTSHOT,   ",
+      "   STRAIGHT_BOX_TRUCK, VAN_HOTSHOT. mapTruckstopEquipmentCode in apps/api/src/  ",
+      "   lib/external_loadboards/clients/truckstop_external_load_board_client.ts:246  ",
+      "   only returns STRAIGHT_BOX_TRUCK. See the login                               ",
+      "   handler:12-20 and Visit https://example.com/docs/                            ",
+      "   and check https://github.com/org/repo/pull/                                  ",
+      "   1234/files for details.                                                      ",
+    ];
+    const spans = wrappedResolver.linksInRows(rows);
+    expect(
+      spans.map((s) => [
+        s.row,
+        s.col,
+        s.raw,
+        s.link.kind === "file" ? s.link.line : s.link.url,
+      ]),
+    ).toEqual([
+      [
+        1,
+        65,
+        "apps/api/src/lib/external_loadboards/clients/truckstop_external_load_board_client.ts:246",
+        246,
+      ],
+      [3, 40, "the login handler:12-20", 12],
+      [4, 27, "https://example.com/docs/", "https://example.com/docs/"],
+      [
+        5,
+        13,
+        "https://github.com/org/repo/pull/1234/files",
+        "https://github.com/org/repo/pull/1234/files",
+      ],
+    ]);
+    // Clicking either row of the wrapped path resolves to the same file link.
+    expect(wrappedResolver.resolveInRows(rows, 1, 70)).toMatchObject({
+      kind: "file",
+      path: client,
+      line: 246,
+    });
+    expect(wrappedResolver.resolveInRows(rows, 2, 10)).toMatchObject({
+      kind: "file",
+      path: client,
+      line: 246,
+    });
+    expect(wrappedResolver.resolveInRows(rows, 4, 5)).toMatchObject({
+      kind: "file",
+      path: client,
+      line: 12,
     });
   });
 });

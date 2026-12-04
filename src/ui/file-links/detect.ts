@@ -10,12 +10,14 @@ export interface PathMention {
   path: string;
   line: number | null;
   col: number | null;
+  endLine: number | null;
 }
 
 const TOKEN = /[^\s'"`()<>[\]{},;|*=]+/g;
 const TRAILING = /[.,:;!?]+$/;
 const LOCATION =
-  /^(.*?)(?::(\d+)(?::(\d+))?|#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?)$/;
+  /^(.*?)(?::(\d+)(?::(\d+))?(?:-(\d+)(?::\d+)?)?|#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C\d+)?)?)$/;
+const FILE_URI = /^file:\/\/(?:localhost)?(?=\/)/i;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)/;
 const BARE_FILE = /^[\w.+@-]*[\w]\.[A-Za-z0-9]{1,12}$/;
 const EXTENSIONLESS: ReadonlySet<string> = new Set([
@@ -42,15 +44,30 @@ function plausiblePath(path: string): boolean {
   return dot >= 2 && /[A-Za-z]/.test(extension);
 }
 
-function toMention(token: string, offset: number): PathMention | null {
-  if (token.includes("://") || SCHEME.test(token)) return null;
-  const raw = token.replace(TRAILING, "");
+export function isFileUri(text: string): boolean {
+  return FILE_URI.test(text);
+}
+
+function decodeFilePath(path: string): string | null {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+}
+
+function parseMention(raw: string, offset: number): PathMention | null {
+  const fileUri = FILE_URI.test(raw);
+  if (!fileUri && (raw.includes("://") || SCHEME.test(raw))) return null;
   if (!raw) return null;
-  const location = LOCATION.exec(raw);
-  const path = location?.[1] ?? raw;
-  const line = location?.[2] ?? location?.[4];
-  const col = location?.[3] ?? location?.[5];
-  if (!plausiblePath(path)) return null;
+  const body = fileUri ? raw.replace(FILE_URI, "") : raw;
+  const location = LOCATION.exec(body);
+  const rawPath = location?.[1] ?? body;
+  const path = fileUri ? decodeFilePath(rawPath) : rawPath;
+  if (!path || !plausiblePath(path)) return null;
+  const line = location?.[2] ?? location?.[5];
+  const col = location?.[3] ?? location?.[6];
+  const endLine = location?.[4] ?? location?.[7];
   return {
     start: offset,
     end: offset + raw.length,
@@ -58,7 +75,21 @@ function toMention(token: string, offset: number): PathMention | null {
     path,
     line: line ? Number(line) : null,
     col: col ? Number(col) : null,
+    endLine: endLine ? Number(endLine) : null,
   };
+}
+
+function toMention(token: string, offset: number): PathMention | null {
+  return parseMention(token.replace(TRAILING, ""), offset);
+}
+
+/** Parses a standalone link destination (path or `file://` URI, optionally `<...>`-wrapped). */
+export function parsePathTarget(target: string): PathMention | null {
+  const unwrapped =
+    target.startsWith("<") && target.endsWith(">")
+      ? target.slice(1, -1)
+      : target;
+  return parseMention(unwrapped, 0);
 }
 
 /** Syntactically plausible file paths in free text; existence is checked separately. */

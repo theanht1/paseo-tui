@@ -25,7 +25,31 @@ describe("findPathMentions", () => {
     ["(./scripts/run.sh)", "./scripts/run.sh", "./scripts/run.sh", null, null],
     ["../lib/util.ts:42", "../lib/util.ts:42", "../lib/util.ts", 42, null],
     ["src/a.ts:12:7: error", "src/a.ts:12:7", "src/a.ts", 12, 7],
+    ["src/a.ts:122-146 shows", "src/a.ts:122-146", "src/a.ts", 122, null],
+    ["src/a.ts:12:3-18:9 shows", "src/a.ts:12:3-18:9", "src/a.ts", 12, 3],
     ["src/a.ts#L30-L40 shows", "src/a.ts#L30-L40", "src/a.ts", 30, null],
+    ["file:///tmp/a.txt", "file:///tmp/a.txt", "/tmp/a.txt", null, null],
+    [
+      "see (file:///Users/me/repo/agent_login.ts#L122-L146).",
+      "file:///Users/me/repo/agent_login.ts#L122-L146",
+      "/Users/me/repo/agent_login.ts",
+      122,
+      null,
+    ],
+    [
+      "file://localhost/Users/me/my%20dir/a.ts#L10",
+      "file://localhost/Users/me/my%20dir/a.ts#L10",
+      "/Users/me/my dir/a.ts",
+      10,
+      null,
+    ],
+    [
+      "file:///Users/me/a.ts:12:7",
+      "file:///Users/me/a.ts:12:7",
+      "/Users/me/a.ts",
+      12,
+      7,
+    ],
     ["README.md is short", "README.md", "README.md", null, null],
     ["`src/foo_bar.py`", "src/foo_bar.py", "src/foo_bar.py", null, null],
     ["**src/bold.ts**", "src/bold.ts", "src/bold.ts", null, null],
@@ -51,6 +75,18 @@ describe("findPathMentions", () => {
     ]);
   });
 
+  it("records endLine for line ranges", () => {
+    expect(
+      findPathMentions(
+        "src/a.ts:122-146 and file:///repo/b.ts#L10-L20 and src/c.ts#L5",
+      ).map((m) => [m.path, m.line, m.endLine]),
+    ).toEqual([
+      ["src/a.ts", 122, 146],
+      ["/repo/b.ts", 10, 20],
+      ["src/c.ts", 5, null],
+    ]);
+  });
+
   it("reports offsets of every mention", () => {
     const text = "Read a/b.ts and /c/d.md.";
     const mentions = findPathMentions(text);
@@ -63,7 +99,9 @@ describe("findPathMentions", () => {
   it.each([
     "https://example.com/a/b.ts",
     "see http://x.io/readme.md",
-    "file:///tmp/a.txt",
+    "file://remote-host/tmp/a.txt",
+    "file:///",
+    "file:///tmp/%ZZ.ts",
     "mailto:me@example.com",
     "version 0.15.0 and v1.2.3",
     "e.g. this, i.e. that",

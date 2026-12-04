@@ -345,4 +345,89 @@ describe("file links", () => {
     await expectEditorTab(test, app.lastFrame);
     expect(opened).toEqual([expected]);
   });
+
+  it("displays Gemini file:// links as label:range and opens them via click and hint", async () => {
+    const geminiText =
+      "In [app.ts](file:///repo/one/src/app.ts#L7-L12) now, not [gone.ts](file:///repo/one/src/gone.ts#L1-L3)";
+    const { app, test, opened, setTerminals, shell } =
+      await fileSetup(geminiText);
+    const frame = app.lastFrame();
+    expect(frame).toContain("app.ts:7-12");
+    expect(frame).not.toContain("file:///repo/one/src/app.ts");
+    const spans = test.captureSpans().lines.flatMap((line) => line.spans);
+    const link = spans.find((span) => span.text === "app.ts:7-12");
+    expect(link?.attributes ?? 0).toBeTruthy();
+    expect(link?.fg.toInts().slice(0, 3).join(",")).toBe("130,170,255");
+    const lines = frame.split("\n");
+    const row = lines.findIndex((line) => line.includes("app.ts:7-12"));
+    const col = lines[row]?.indexOf("app.ts:7-12") ?? 0;
+    await test.mockMouse.click(col + 3, row);
+    await expectEditorTab(test, app.lastFrame);
+    expect(opened).toEqual([expected]);
+    setTerminals([shell]);
+    await settle();
+    app.stdin.write("F");
+    await settle();
+    app.stdin.write("a");
+    await expectEditorTab(test, app.lastFrame);
+    expect(opened).toEqual([expected, expected]);
+  });
+
+  it("opens long file paths wrapped across terminal rows via click and hint", async () => {
+    const longDir = "/repo/one/apps/api/src/lib/external_loadboards/clients";
+    const longRel =
+      "apps/api/src/lib/external_loadboards/clients/truckstop_external_load_board_client.ts";
+    const longText =
+      `- **Their equipment types can't match:** every search asked for \`FLATBED_HOTSHOT\`, ` +
+      `\`STRAIGHT_BOX_TRUCK\`, \`VAN_HOTSHOT\`. \`mapTruckstopEquipmentCode\` in \`${longRel}:246\` ` +
+      `only returns \`STRAIGHT_BOX_TRUCK\` for code \`SV\`, and never returns a hotshot type now, done.`;
+    const { app, test, opened, setTerminals, shell } = await fileSetup(
+      longText,
+      {
+        directories: {
+          async list(directory) {
+            return directory === longDir
+              ? [
+                  {
+                    name: "truckstop_external_load_board_client.ts",
+                    kind: "file" as const,
+                  },
+                ]
+              : [];
+          },
+        },
+      },
+    );
+    const frame = app.lastFrame();
+    const lines = frame.split("\n");
+    const wrappedRow = lines.findIndex((line) =>
+      line.includes("truckstop_external_load_board_client.ts:246"),
+    );
+    expect(wrappedRow).toBeGreaterThan(-1);
+    // Confirm the path actually wrapped across rows in the test viewport.
+    expect(lines[wrappedRow]).not.toContain(longRel);
+    const col = lines[wrappedRow]?.indexOf("client.ts:246") ?? 0;
+    await test.mockMouse.click(col, wrappedRow);
+    await expectEditorTab(test, app.lastFrame);
+    const expectedLong = {
+      workspace: "one",
+      editor: {
+        name: "truckstop_external_load_board_client.ts",
+        command: "vim",
+        args: [
+          "+246",
+          "--",
+          `${longDir}/truckstop_external_load_board_client.ts`,
+        ],
+      },
+    };
+    expect(opened).toEqual([expectedLong]);
+    setTerminals([shell]);
+    await settle();
+    app.stdin.write("F");
+    await settle();
+    app.stdin.write("a");
+    await expectEditorTab(test, app.lastFrame);
+    expect(opened).toEqual([expectedLong, expectedLong]);
+  });
 });

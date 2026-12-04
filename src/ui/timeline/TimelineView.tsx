@@ -35,9 +35,9 @@ import {
 import { FileLinksContext } from "../file-links/context.js";
 import {
   assignHints,
+  type HintSpot,
   type HintState,
   hintKey,
-  screenSpots,
 } from "../file-links/hints.js";
 import {
   type ChatLink,
@@ -416,18 +416,15 @@ export function TimelineView({
   }
   const openRef = useRef(open);
   openRef.current = open;
+  const scroll = useRef<ScrollBoxRenderable>(null);
   /** Opens the link drawn at a screen cell; false when there is none. */
   function openAt(x: number, y: number): boolean {
-    const row = screenRows(renderer)[y];
-    if (!resolver || row === undefined) return false;
-    const link = resolver.resolveAt(
-      row,
-      Array.from(row).slice(0, x).join("").length,
-    );
+    const box = scroll.current;
+    if (!resolver || !box) return false;
+    const link = linkAtPoint(renderer, box, resolver, { x, y });
     if (link) open(link);
     return link !== null;
   }
-  const scroll = useRef<ScrollBoxRenderable>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selectedKey, select] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -862,7 +859,12 @@ export function TimelineView({
                 }
                 linkify={linkify}
                 onToggle={(event) => {
-                  if (resolver && linkAt(renderer, resolver, event)) return;
+                  if (
+                    resolver &&
+                    scroll.current &&
+                    linkAtPoint(renderer, scroll.current, resolver, event)
+                  )
+                    return;
                   selectCurrent(block.key);
                   expandCurrent(toggle(current.current.expanded, block.key));
                 }}
@@ -927,39 +929,46 @@ function screenRows(renderer: CliRenderer): string[] {
     .decode(renderer.currentRenderBuffer.getRealCharBytes(true))
     .split("\n");
 }
-function linkAt(
-  renderer: CliRenderer,
-  resolver: FileResolver,
-  point: { x: number; y: number },
-): boolean {
-  const row = screenRows(renderer)[point.y];
-  if (row === undefined) return false;
-  return (
-    resolver.resolveAt(
-      row,
-      Array.from(row).slice(0, point.x).join("").length,
-    ) !== null
-  );
-}
-function visibleSpots(
+function viewportRows(
   renderer: CliRenderer,
   box: ScrollBoxRenderable,
-  resolver: FileResolver,
-) {
+): string[] {
   const width = box.viewport.width;
-  const rows = screenRows(renderer)
+  return screenRows(renderer)
     .slice(box.y, box.y + box.viewport.height)
     .map((row) =>
       Array.from(row)
         .slice(box.x, box.x + width)
         .join(""),
     );
-  return screenSpots(rows, { x: box.x, y: box.y }, (text) =>
-    // A link label and its URL drawn beside it share one hint.
-    resolver.linksIn(text).map((span) => ({
-      start: span.start,
-      raw: span.link.kind === "url" ? span.link.url : span.raw,
-      value: span.link,
-    })),
-  );
+}
+function linkAtPoint(
+  renderer: CliRenderer,
+  box: ScrollBoxRenderable,
+  resolver: FileResolver,
+  point: { x: number; y: number },
+): ChatLink | null {
+  const row = point.y - box.y;
+  const col = point.x - box.x;
+  if (
+    row < 0 ||
+    row >= box.viewport.height ||
+    col < 0 ||
+    col >= box.viewport.width
+  )
+    return null;
+  return resolver.resolveInRows(viewportRows(renderer, box), row, col);
+}
+function visibleSpots(
+  renderer: CliRenderer,
+  box: ScrollBoxRenderable,
+  resolver: FileResolver,
+): HintSpot<ChatLink>[] {
+  // A link label and its URL drawn beside it share one hint.
+  return resolver.linksInRows(viewportRows(renderer, box)).map((span) => ({
+    row: box.y + span.row,
+    col: box.x + span.col,
+    key: span.link.kind === "url" ? span.link.url : span.raw,
+    value: span.link,
+  }));
 }
