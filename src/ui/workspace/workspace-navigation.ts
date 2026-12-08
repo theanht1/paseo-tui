@@ -35,11 +35,39 @@ export function createWorkspaceNavigation(
   /** Tab key to reselect when the keyed tab disappears (an exited editor terminal). */
   const returns = new Map<string, string>();
   let lastWorkspaceId: string | null = null;
+  /** Tab keys each workspace showed, most recent last. */
+  const visits = new Map<string, string[]>();
+  /** The open workspace's tab keys at the last reconcile, in tab order. */
+  let shownKeys: readonly string[] = [];
   let snapshot: NavigationSnapshot = {
     cursorId: null,
     workspaceId: null,
     tab: null,
   };
+  function visit(workspaceId: string, key: string) {
+    const keys = (visits.get(workspaceId) ?? []).filter(
+      (visited) => visited !== key,
+    );
+    visits.set(workspaceId, [...keys, key]);
+  }
+  /** The tab to show after `closedKey` left: the one visited last, else its nearest neighbor, left first. */
+  function replacement(
+    workspaceId: string,
+    closedKey: string,
+    tabs: readonly WorkspaceTab[],
+  ): WorkspaceTab | undefined {
+    const byKey = new Map(tabs.map((tab) => [tab.key, tab]));
+    const visited = (visits.get(workspaceId) ?? []).findLast(
+      (key) => key !== closedKey && byKey.has(key),
+    );
+    if (visited) return byKey.get(visited);
+    const index = shownKeys.indexOf(closedKey);
+    if (index < 0) return undefined;
+    const left = shownKeys.slice(0, index).findLast((key) => byKey.has(key));
+    const right = shownKeys.slice(index + 1).find((key) => byKey.has(key));
+    const key = left ?? right;
+    return key ? byKey.get(key) : undefined;
+  }
   /** Call before `snapshot` moves to `workspaceId`. */
   function rememberLeaving(workspaceId: string | null) {
     if (
@@ -53,7 +81,10 @@ export function createWorkspaceNavigation(
     // Refocusing a tab from itself keeps the tab it first returns to.
     if (returnTo && returnTo !== tab.key) returns.set(tab.key, returnTo);
     const workspaceId = tabWorkspaceId(tab);
-    if (workspaceId) remembered.set(workspaceId, tab.key);
+    if (workspaceId) {
+      remembered.set(workspaceId, tab.key);
+      visit(workspaceId, tab.key);
+    }
     rememberLeaving(workspaceId);
     snapshot = { cursorId: workspaceId, workspaceId, tab };
     emitter.notify();
@@ -78,6 +109,7 @@ export function createWorkspaceNavigation(
       tabs.find((tab) => tab.key === remembered.get(workspace.id)) ??
       tabs[0] ??
       null;
+    if (tab) visit(workspace.id, tab.key);
     rememberLeaving(workspace.id);
     snapshot = { cursorId: workspace.id, workspaceId: workspace.id, tab };
     emitter.notify();
@@ -141,25 +173,39 @@ export function createWorkspaceNavigation(
       order(),
     );
     const currentKey = snapshot.tab?.key;
-    const returnKey =
+    const closedKey =
       currentKey && !tabs.some((tab) => tab.key === currentKey)
-        ? returns.get(currentKey)
+        ? currentKey
         : undefined;
-    if (currentKey && returnKey) returns.delete(currentKey);
-    const key =
-      workspaceId === snapshot.workspaceId
-        ? (returnKey ?? currentKey)
-        : workspaceId
-          ? remembered.get(workspaceId)
-          : undefined;
+    const returnKey = closedKey ? returns.get(closedKey) : undefined;
+    if (closedKey && returnKey) returns.delete(closedKey);
+    const sameWorkspace = workspaceId === snapshot.workspaceId;
+    const key = sameWorkspace
+      ? (returnKey ?? currentKey)
+      : workspaceId
+        ? remembered.get(workspaceId)
+        : undefined;
     const tab =
       workspaceId === null
         ? null
-        : (tabs.find((tab) => tab.key === key) ?? tabs[0] ?? null);
-    if (returnKey && tab && workspaceId) remembered.set(workspaceId, tab.key);
+        : (tabs.find((tab) => tab.key === key) ??
+          (sameWorkspace && closedKey
+            ? replacement(workspaceId, closedKey, tabs)
+            : undefined) ??
+          tabs[0] ??
+          null);
+    if (tab && workspaceId) {
+      // A replaced closed tab is no longer the one to reopen.
+      if (sameWorkspace && closedKey) remembered.set(workspaceId, tab.key);
+      visit(workspaceId, tab.key);
+    }
+    shownKeys = tabs.map((tab) => tab.key);
     previousIds = workspaces.map((workspace) => workspace.id);
     for (const id of remembered.keys()) {
       if (isWorkspaceRemoved(id)) remembered.delete(id);
+    }
+    for (const id of visits.keys()) {
+      if (isWorkspaceRemoved(id)) visits.delete(id);
     }
     const previousTab = snapshot.tab;
     const sameTab =

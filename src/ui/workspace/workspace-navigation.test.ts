@@ -279,3 +279,38 @@ it("stays on a workspace archived this run while one of its sessions is open vie
     tab: { key: "agent:a" },
   });
 });
+
+it("focuses the tab visited last in the workspace when the open tab closes", async () => {
+  const { createWorkspaceNavigation } = await import(
+    "./workspace-navigation.js"
+  );
+  const nav = createWorkspaceNavigation();
+  const agents = ["a", "b", "c", "d"].map((id) =>
+    agent(id, { workspaceId: "main" }),
+  );
+  const other = agent("x", { workspaceId: "branch" });
+  nav.reconcile([main, branch], [...agents, other], []);
+  const tabs = workspaceTabs("main", agents, []);
+  nav.selectTab(at(tabs, 3));
+  nav.selectTab(at(workspaceTabs("branch", [other], []), 0));
+  nav.selectTab(at(tabs, 1));
+  const open = agents.filter((candidate) => candidate.id !== "b");
+  expect(nav.reconcile([main, branch], [...open, other], []).tab?.key).toBe(
+    "agent:d",
+  );
+});
+
+it("focuses the nearest tab to the left when no other tab in the workspace was visited", async () => {
+  const { createWorkspaceNavigation } = await import(
+    "./workspace-navigation.js"
+  );
+  const nav = createWorkspaceNavigation();
+  const agents = ["a", "b", "c", "d"].map((id) =>
+    agent(id, { workspaceId: "main" }),
+  );
+  nav.reconcile([main], agents, []);
+  nav.selectTab(at(workspaceTabs("main", agents, []), 2));
+  nav.reconcile([main], agents, []);
+  const open = agents.filter((candidate) => candidate.id !== "c");
+  expect(nav.reconcile([main], open, []).tab?.key).toBe("agent:b");
+});
