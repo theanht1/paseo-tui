@@ -1,7 +1,9 @@
 import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
 import type {
+  AgentFilesPort,
   CompletionPort,
   DirectoryPort,
+  FileContentPort,
   HistoryPage,
   HistoryPort,
   HostConnectionState,
@@ -52,6 +54,7 @@ export interface HostSession {
   openTimeline(agent: PaseoAgent): TimelineStore;
   completions: CompletionPort;
   directories: DirectoryPort;
+  fileContent: FileContentPort;
   subagents?: ProviderSubagentStore | undefined;
   usage?: UsageStore | undefined;
   history?: HistoryPort | undefined;
@@ -639,6 +642,11 @@ export function createMultiHost(
     directories: {
       list: async (path) => current().live.session.directories.list(path),
     } satisfies DirectoryPort,
+    /** Reads from the host that owns the agent; an offline host rejects at once. */
+    agentFiles: {
+      read: async (agentId, path, options) =>
+        owner(agentId).live.session.fileContent.read(path, options),
+    } satisfies AgentFilesPort,
     get history() {
       return historyHosts().length ? history : null;
     },

@@ -8,6 +8,7 @@ import {
   createCompletionAdapter,
   createDaemonAdapter,
   createDirectoryAdapter,
+  createFileContentAdapter,
   createGitAdapter,
   createHistoryAdapter,
   createHostFilesAdapter,
@@ -29,6 +30,7 @@ import {
 import { readLocalCredentialForTarget } from "./local-credential.js";
 import type {
   AgentFeaturesPort,
+  FileContentPort,
   HistoryPort,
   HostConnectionState,
   HostFilesPort,
@@ -50,6 +52,7 @@ export interface Connection {
   completions: ReturnType<typeof createCompletionAdapter>;
   git: ReturnType<typeof createGitAdapter>;
   directories: ReturnType<typeof createDirectoryAdapter>;
+  fileContent: FileContentPort;
   subagents: ReturnType<typeof createSubagentAdapter>;
   usage: ReturnType<typeof createUsageAdapter>;
   history: HistoryPort;
@@ -143,6 +146,7 @@ export async function connect(
     completions: createCompletionAdapter(daemon),
     git: createGitAdapter(daemon),
     directories: createDirectoryAdapter(daemon),
+    fileContent: createFileContentAdapter(daemon),
     subagents: createSubagentAdapter(daemon),
     usage: createUsageAdapter(daemon),
     history: createHistoryAdapter(daemon),

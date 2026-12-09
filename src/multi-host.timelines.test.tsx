@@ -107,6 +107,7 @@ function connectionTo(name: string, agents: PaseoAgent[]) {
       ),
     completions: { commands: unexpected, files: unexpected },
     directories: { list: unexpected },
+    fileContent: { read: unexpected },
     schedules: {
       list: unexpected,
       inspect: unexpected,

@@ -32,6 +32,7 @@ import { loadUserConfig, userConfigPath } from "./ui/config/user-config.js";
 import { nodeClipboardRunner, systemClipboard } from "./ui/copy/clipboard.js";
 import { nodeBrowserRunner, systemBrowser } from "./ui/file-links/browser.js";
 import { DEFAULT_FILE_EDITOR } from "./ui/file-links/editor-terminal.js";
+import { nodeLocalCopies } from "./ui/file-links/local-copy.js";
 import { positionModifiers } from "./ui/input/bindings.js";
 import { parsePrefix } from "./ui/input/keymap.js";
 import { createModifierHold } from "./ui/input/modifier-hold.js";
@@ -49,6 +50,10 @@ import {
   notificationSequence,
   parseNotifyStyle,
 } from "./ui/notify/terminal-notification.js";
+import {
+  createPlaceholderImages,
+  PlaceholderImagesContext,
+} from "./ui/render/kitty-placeholder.js";
 import {
   createSyntaxStyle,
   createTheme,
@@ -237,6 +242,17 @@ async function main() {
         source: key.source,
       }),
     );
+  /** Images inside tmux: the pixels go to the terminal behind it, past the renderer. */
+  const placeholderImages = createPlaceholderImages((data) => {
+    process.stdout.write(data);
+  });
+  if (process.env.TMUX) {
+    // tmux hides the terminal behind it from the renderer, so ask it ourselves.
+    renderer.prependInputHandler((sequence) =>
+      placeholderImages.reply(sequence),
+    );
+    placeholderImages.ask();
+  }
   const theme = createTheme(process.env, config.theme);
   const syntaxStyle = createSyntaxStyle(renderer, theme);
   function uncaught(error: Error) {
@@ -248,71 +264,75 @@ async function main() {
   try {
     createRoot(renderer).render(
       <ThemeContext value={{ theme, syntaxStyle }}>
-        <HostWindow hosts={hosts}>
-          {(live, health) => (
-            <App
-              label={windowLabel(live, health)}
-              hostHealth={hosts.health}
-              versions={versions}
-              connection={merged.startup.status}
-              agents={merged.agents}
-              directory={merged.directory}
-              terminals={merged.terminals}
-              terminalStream={merged.terminalStream}
-              thinkingPreference={thinkingPreference}
-              management={merged.management}
-              clearAttention={merged.clearAttention}
-              workspaceRead={merged.workspaceRead}
-              workspacePins={merged.workspacePins}
-              refresh={merged.refresh}
-              refreshProviders={merged.refreshProviders}
-              catalog={merged.catalog}
-              timelines={merged.timelines}
-              commands={commands}
-              hosts={hosts.port}
-              onActiveWorkspace={merged.focus}
-              prefix={prefix}
-              bindings={config.bindings}
-              layouts={layouts}
-              order={order}
-              labels={merged.labels}
-              labelFilter={labelFilter}
-              newWorkspaceMemory={newWorkspaceMemory}
-              completions={merged.completions}
-              directories={merged.directories}
-              systemClipboard={systemClipboard(
-                process.platform,
-                process.env,
-                nodeClipboardRunner,
-              )}
-              browser={systemBrowser(process.platform, nodeBrowserRunner)}
-              isRemoteAgent={merged.isRemoteAgent}
-              subagents={merged.subagents}
-              diffTool={diffTool}
-              editor={config.editor ?? DEFAULT_EDITOR}
-              fileEditor={config.fileEditor ?? DEFAULT_FILE_EDITOR}
-              usage={merged.startup.usage}
-              usageConfig={config.usage}
-              schedules={merged.startup.schedules}
-              history={merged.history ?? undefined}
-              positionHints={positionHints}
-              notify={
-                notifyStyle === "off"
-                  ? undefined
-                  : (notification) => {
-                      process.stdout.write(
-                        notificationSequence(
-                          notifyStyle,
-                          notification,
-                          process.env,
-                        ),
-                      );
-                    }
-              }
-              onExit={() => renderer.destroy()}
-            />
-          )}
-        </HostWindow>
+        <PlaceholderImagesContext value={placeholderImages}>
+          <HostWindow hosts={hosts}>
+            {(live, health) => (
+              <App
+                label={windowLabel(live, health)}
+                hostHealth={hosts.health}
+                versions={versions}
+                connection={merged.startup.status}
+                agents={merged.agents}
+                directory={merged.directory}
+                terminals={merged.terminals}
+                terminalStream={merged.terminalStream}
+                thinkingPreference={thinkingPreference}
+                management={merged.management}
+                clearAttention={merged.clearAttention}
+                workspaceRead={merged.workspaceRead}
+                workspacePins={merged.workspacePins}
+                refresh={merged.refresh}
+                refreshProviders={merged.refreshProviders}
+                catalog={merged.catalog}
+                timelines={merged.timelines}
+                commands={commands}
+                hosts={hosts.port}
+                onActiveWorkspace={merged.focus}
+                prefix={prefix}
+                bindings={config.bindings}
+                layouts={layouts}
+                order={order}
+                labels={merged.labels}
+                labelFilter={labelFilter}
+                newWorkspaceMemory={newWorkspaceMemory}
+                completions={merged.completions}
+                directories={merged.directories}
+                agentFiles={merged.agentFiles}
+                localCopies={nodeLocalCopies}
+                systemClipboard={systemClipboard(
+                  process.platform,
+                  process.env,
+                  nodeClipboardRunner,
+                )}
+                browser={systemBrowser(process.platform, nodeBrowserRunner)}
+                isRemoteAgent={merged.isRemoteAgent}
+                subagents={merged.subagents}
+                diffTool={diffTool}
+                editor={config.editor ?? DEFAULT_EDITOR}
+                fileEditor={config.fileEditor ?? DEFAULT_FILE_EDITOR}
+                usage={merged.startup.usage}
+                usageConfig={config.usage}
+                schedules={merged.startup.schedules}
+                history={merged.history ?? undefined}
+                positionHints={positionHints}
+                notify={
+                  notifyStyle === "off"
+                    ? undefined
+                    : (notification) => {
+                        process.stdout.write(
+                          notificationSequence(
+                            notifyStyle,
+                            notification,
+                            process.env,
+                          ),
+                        );
+                      }
+                }
+                onExit={() => renderer.destroy()}
+              />
+            )}
+          </HostWindow>
+        </PlaceholderImagesContext>
       </ThemeContext>,
     );
     await renderer.closed;
@@ -322,6 +342,11 @@ async function main() {
     syntaxStyle.destroy();
     process.off("uncaughtException", uncaught);
     merged.timelines.close();
+    try {
+      await nodeLocalCopies.clear();
+    } catch {
+      // Temp cleanup must not block saving preferences.
+    }
     await shutdown(
       [thinkingPreference, layouts, order, labelFilter, newWorkspaceMemory],
       () => hosts.close(),

@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -37,6 +38,8 @@ import {
   queueRows,
   targetItem,
 } from "../prompt/queue-view.js";
+import { ImageCacheContext } from "../render/image-cache.js";
+import { MarkdownAssetsContext } from "../render/markdown-assets.js";
 import { ThemeContext } from "../render/theme.js";
 import { SubagentPill } from "../subagents/SubagentPill.js";
 import type { PaneSubagents } from "../subagents/subagent-popup.js";
@@ -125,6 +128,15 @@ export function AgentPane({
     timeline = useRef<TimelineControls>(null),
     box = useRef<BoxRenderable>(null);
   const archived = agent.archivedAt != null;
+  const images = useContext(ImageCacheContext);
+  const assets = useMemo(
+    () =>
+      images && {
+        base: agent.cwd,
+        load: (path: string) => images.load(agent.id, path),
+      },
+    [images, agent.id, agent.cwd],
+  );
   const queued = useStore(queue ?? NO_QUEUE);
   const [selectedId, selectQueued] = useState<string | null>(null);
   /** A multi-line message the remove key was pressed on once. */
@@ -231,18 +243,22 @@ export function AgentPane({
     : 0;
   return (
     <box ref={box} flexDirection="column" flexGrow={1} minHeight={0}>
-      <TimelineView
-        store={store}
-        agent={agent}
-        paneFocused={focused}
-        focused={focused && focus.pane === "timeline" && mode.kind === "normal"}
-        controls={timeline}
-        onSearchStatus={onSearchStatus}
-        copying={focused && mode.kind === "copy"}
-        onCopy={onCopy}
-        hinting={focused && mode.kind === "hint"}
-        onHintDone={() => setMode({ kind: "normal", pending: "" })}
-      />
+      <MarkdownAssetsContext value={assets}>
+        <TimelineView
+          store={store}
+          agent={agent}
+          paneFocused={focused}
+          focused={
+            focused && focus.pane === "timeline" && mode.kind === "normal"
+          }
+          controls={timeline}
+          onSearchStatus={onSearchStatus}
+          copying={focused && mode.kind === "copy"}
+          onCopy={onCopy}
+          hinting={focused && mode.kind === "hint"}
+          onHintDone={() => setMode({ kind: "normal", pending: "" })}
+        />
+      </MarkdownAssetsContext>
       <box height={1} flexShrink={0} />
       {permission && question ? (
         <QuestionPrompt

@@ -169,7 +169,7 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | Normal                     | `g e`                                      | Open workspace in editor                           |
 | Normal                     | `H`                                        | Session history                                    |
 | Normal pane                | `t`                                        | Jump to a prompt in this session                   |
-| Normal pane                | `F`                                        | Open a file (editor tab) or link (browser) by hint |
+| Normal pane                | `F`                                        | Open a file (preview or editor) or link by hint    |
 | Normal pane                | `u`                                        | Unarchive agent, restoring its archived workspace  |
 | Normal pane                | `C`                                        | Clear session (confirm; agents with `/clear`)      |
 | Normal or insert           | `Alt-1`–`Alt-9`                            | Open workspace by sidebar position                 |
@@ -213,6 +213,10 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | Permission or question     | `m`, type, `Enter`                         | Steer: reply with a message instead                |
 | Permission                 | `Esc`                                      | Defer; reopen the agent to return                  |
 | Help                       | `?` / `Esc`                                | Close help                                         |
+| File preview               | `q` / `Esc`                                | Close the preview                                  |
+| File preview               | `e`                                        | Open the markdown file in a `fileEditor` tab       |
+| File preview               | `o`                                        | Open the file with the OS opener                   |
+| File preview               | `j` / `k`, `Ctrl-d` / `Ctrl-u`             | Scroll (also `g g` / `G`, `PgDn` / `PgUp`)         |
 
 Plan approvals show the proposed plan as markdown (`↑`/`↓` scroll it; `y` implements, `n` rejects). Instead of answering any permission, plan or question, press `m` to type a message: it is sent into the running turn (`activeTurnBehavior: "steer"`), the daemon denies the pending request, and the agent continues with your message, as in the Paseo app. `Esc` or `Ctrl-C` closes the message field. A plan you rejected or steered past stays in the timeline as a collapsed "Rejected plan" block (`}` then `o` expands it); this row comes from the daemon, so it survives reloads.
 
@@ -222,9 +226,13 @@ While the agent works, `Enter` adds the message to a queue shown above the promp
 
 `t` (or **Jump to prompt…** in the Command Center) lists every prompt of the session, newest first, from the daemon's prompt index; picking one pages older history in when needed and selects and expands that message. It needs a daemon with `agentTimelinePromptIndex`.
 
-`F` labels the file paths and `http(s)` links on screen. A text file opens in a `fileEditor` tab (default vim) on the daemon host. Images, video, audio, PDFs, office documents and fonts open with the OS opener of the machine running the TUI instead; for an agent on a remote host the TUI says so, since the file isn't on this machine. A link opens in the default browser of the machine running the TUI (`open`, `xdg-open` or `rundll32`, started without a shell), so a `localhost` link from an agent on a remote host refers to this machine. Clicking a link and `g f` in copy mode do the same.
+`F` labels the file paths and `http(s)` links on screen. Markdown files and PNG, JPEG, WebP and GIF images open in the file preview. Other text files open in a `fileEditor` tab (default vim) on the daemon host. HTML, SVG, other images, video, audio, PDFs, office documents and fonts open with the OS opener of the machine running the TUI. For an agent on a remote host, the file is fetched first (up to 64 MB) into a private temp copy that is deleted on exit. Remote HTML is fetched as a single file; neighboring CSS, scripts and images are not fetched. A link opens in the default browser of the machine running the TUI (`open`, `xdg-open` or `rundll32`, started without a shell), so a `localhost` link from an agent on a remote host refers to this machine. Clicking a link and `g f` in copy mode do the same.
 
 `g d` (or **Open changes (lazygit)** in the Command Center) runs the diff tool in a terminal tab in the selected workspace's directory, or focuses its tab if one is already open there. Quitting the tool closes the tab and returns to the tab you came from. Pick another tool with `--diff-tool "tig status"` or `PASEO_TUI_DIFF_TOOL`; the command runs through `sh -c` on the daemon host.
+
+### File preview
+
+The file preview covers the window above the status bar and shows the file's path in its border. Markdown is rendered and scrolls with the help popup's list keys (`j` / `k`, `Ctrl-d` / `Ctrl-u`, `Ctrl-f` / `Ctrl-b`, `g g` / `G`). Images are drawn with the terminal's graphics protocol (kitty or sixel), or with half-blocks where it has none. Inside tmux, images use kitty graphics when the terminal behind tmux supports them (kitty, Ghostty) and tmux has `set -g allow-passthrough on`: the TUI asks the terminal at startup and falls back to half-blocks when it gets no answer. `OPENTUI_IMAGE_PROTOCOL=kitty` or `=blocks` overrides the detection. `e` closes the preview and opens a markdown file in a `fileEditor` tab, `o` opens the file with the OS opener (fetching a copy from a remote host as above), and `q` or `Esc` closes it. The file is read through the daemon, so it works the same for an agent on a remote host; files over 2 MB (markdown) or 32 MB (images) are not previewed, and `o` still opens them. Inside a previewed markdown file, a markdown image of a local PNG, JPEG, WebP or GIF on its own line is drawn in place, with a relative path read next to the markdown file.
 
 ### Agents that need you
 
@@ -247,6 +255,8 @@ Click an agent to select it and click the selected row to open it. Click tool an
 Right-click a workspace row for a menu of **Rename** (`r`), **Pin** / **Unpin** (`p`, when its host has `workspacePinning`), **Mark as read** / **Mark as unread** (`m`, the same toggle as `m` in the sidebar; hidden while the workspace is running or waiting on you), **Labels…** (`l`; edits the labels of the clicked workspace) and **Archive workspace** (`a`); right-click a tab for **Rename**. Move with `j` / `k` (or the arrow keys, `Ctrl-N` / `Ctrl-P`, `g g` / `G`), press `Enter` or a row's letter to run it, `Esc` or `q` to close.
 
 ### Timeline details
+
+Closed `mermaid` blocks (flowchart, state, sequence, class, ER and `xychart-beta`) are drawn as text diagrams; other types show as source. A markdown image of a local PNG, JPEG, WebP or GIF file on its own line (`![chart](out/chart.png)`, relative to the agent's directory) is drawn in place, up to 4 MB and at most 80x24 cells; images by URL are never fetched and stay link text.
 
 Opening an agent loads the newest 200 rows of its history. Scrolling to the top (`g g`, the mouse wheel or `Ctrl-u`) loads the next 200 older rows above them while what you are reading stays in place, so you can scroll back to the first message; a history short enough to fit on screen keeps loading until it fills the pane or reaches the start. Tool details include shell output (last 200 lines), file content (first 400 lines) and edit diffs. Unknown timeline types remain visible as `[type]`.
 

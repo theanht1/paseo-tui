@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, inject, it } from "vitest";
 import { connect } from "./connection/connect.js";
 import { createSession } from "./session.js";
@@ -113,5 +116,28 @@ it("replicates the host's label catalog and assigns a label to a workspace", asy
     await connection.api.agents.ref(agent.id).archive();
     await session.close();
     await connection.close();
+  }
+});
+
+it("reads file bytes through the session and enforces the size cap", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "paseo-file-content-test-"));
+  const path = join(workspace, "bytes.bin");
+  const bytes = new Uint8Array([0, 255, 128, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const connection = await connect({
+    kind: "host",
+    connection: inject("daemonHost"),
+  });
+  const session = createSession(connection);
+  try {
+    await writeFile(path, bytes);
+    const content = await session.fileContent.read(path, { maxBytes: 1024 });
+    expect(content.bytes).toEqual(bytes);
+    await expect(
+      session.fileContent.read(path, { maxBytes: 10 }),
+    ).rejects.toThrow("File is too large to display");
+  } finally {
+    await session.close();
+    await connection.close();
+    await rm(workspace, { recursive: true, force: true });
   }
 });

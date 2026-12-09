@@ -92,6 +92,7 @@ export function createSession(connection: Connection) {
     schedules: connection.schedules,
     completions: connection.completions,
     directories: connection.directories,
+    fileContent: connection.fileContent,
     async close() {
       usage?.close();
       subagents?.close();

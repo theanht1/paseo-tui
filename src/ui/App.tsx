@@ -7,6 +7,7 @@ import {
 } from "@opentui/react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AgentFilesPort,
   CompletionPort,
   DirectoryPort,
   HistoryEntry,
@@ -121,13 +122,15 @@ import {
 import type { Browser } from "./file-links/browser.js";
 import { type FileLinks, FileLinksContext } from "./file-links/context.js";
 import { DEFAULT_FILE_EDITOR } from "./file-links/editor-terminal.js";
-import { fileOpen } from "./file-links/file-open.js";
+import { fileOpen, systemOpen } from "./file-links/file-open.js";
 import {
   type ChatLink,
   type FileLink,
   fileResolver,
   timelineLinks,
 } from "./file-links/links.js";
+import type { LocalCopies } from "./file-links/local-copy.js";
+import { openOutside } from "./file-links/open-outside.js";
 import { createPathVerifier } from "./file-links/verify.js";
 import type { HostsPort } from "./hosts/hosts.js";
 import { BINDINGS } from "./input/bindings.js";
@@ -201,6 +204,8 @@ import {
 import { ManagementOverlayView } from "./overlays/ManagementOverlayView.js";
 import { ShortcutPopup } from "./overlays/ShortcutPopup.js";
 import type { Focus } from "./permission/permission-focus.js";
+import { PreviewOverlay } from "./preview/PreviewOverlay.js";
+import type { PreviewTarget } from "./preview/preview.js";
 import { cachedCommands } from "./prompt/command-cache.js";
 import {
   editedPrompt,
@@ -209,6 +214,7 @@ import {
   promptFileName,
 } from "./prompt/pane-editor.js";
 import { createPromptDrafts } from "./prompt/prompt-drafts.js";
+import { createImageCache, ImageCacheContext } from "./render/image-cache.js";
 import {
   backgroundProp,
   foregroundProp,
@@ -305,6 +311,10 @@ export interface AppProps {
   completions?: CompletionPort;
   /** Daemon-side directory listings; enables file links in timelines. */
   directories?: DirectoryPort;
+  /** Reads files on an agent's host: previews, and opening files that live on another machine. */
+  agentFiles?: AgentFilesPort;
+  /** Temp copies of remote files for the OS opener. */
+  localCopies?: LocalCopies;
   /** Defaults to the renderer's OSC 52 writer. */
   clipboard?: ClipboardWriter;
   /** The local clipboard (pbcopy, wl-copy, xclip…); OSC 52 is still sent alongside. */
@@ -385,6 +395,8 @@ export function App({
   workspacePins,
   completions,
   directories,
+  agentFiles,
+  localCopies,
   clipboard,
   systemClipboard,
   browser,
@@ -609,6 +621,7 @@ export function App({
     [mode, setMode] = useState<Mode>({ kind: "normal", pending: "" });
   const [promptEdit, setPromptEdit] = useState(0);
   const [help, setHelp] = useState(false),
+    [preview, setPreview] = useState<PreviewTarget | null>(null),
     [sidebarVisible, setSidebarVisible] = useState(true),
     [numbers, setNumbers] = useState(false);
   const [searchStatuses, setSearchStatuses] = useState<
@@ -624,6 +637,10 @@ export function App({
   const queues = useMemo(() => createMessageQueues(timelines), [timelines]);
   useEffect(() => () => queues.close(), [queues]);
   const pending = useMemo(() => createPendingAgents(), []);
+  const images = useMemo(
+    () => (agentFiles ? createImageCache(agentFiles) : null),
+    [agentFiles],
+  );
   const [createError, setCreateError] = useState<{ message: string } | null>(
     null,
   );
@@ -1548,31 +1565,45 @@ export function App({
     [],
   );
   const managementState = useStore(manager);
-  function openFile(agentId: string, link: FileLink) {
+  /** The agent's workspace, else the active one. */
+  function workspaceOf(agentId: string) {
     const owner = flat.find((agent) => agent.id === agentId);
-    const workspace =
+    return (
       workspaces.find((workspace) => workspace.id === owner?.workspaceId) ??
-      workspaces.find((workspace) => workspace.id === activeWorkspaceId);
+      workspaces.find((workspace) => workspace.id === activeWorkspaceId)
+    );
+  }
+  function openWithSystem(agentId: string, how: ReturnType<typeof systemOpen>) {
+    void openOutside(agentId, how, {
+      browser,
+      files: agentFiles,
+      copies: localCopies,
+      notify: (text) => setNotice({ text }),
+    }).then((error) => {
+      if (error) setNotice({ text: error });
+    });
+  }
+  function openFile(agentId: string, link: FileLink) {
+    const workspace = workspaceOf(agentId);
     if (!workspace) return;
     const how = fileOpen(link.path, {
       remote: isRemoteAgent(agentId),
       home: homedir(),
+      preview: agentFiles !== undefined,
     });
+    if (how.kind === "preview") {
+      setPreview({
+        agentId,
+        link: { path: link.path, line: link.line, col: link.col },
+        view: how.view,
+      });
+      return;
+    }
     if (how.kind === "editor") {
       manager.openFile(workspace, link, fileEditor);
       return;
     }
-    if (how.kind === "unavailable") {
-      setNotice({ text: how.message });
-      return;
-    }
-    if (!browser) {
-      setNotice({ text: `No opener for ${how.path}` });
-      return;
-    }
-    void browser.open(how.path).then((error) => {
-      if (error) setNotice({ text: error });
-    });
+    openWithSystem(agentId, how);
   }
   function openLink(agentId: string, link: ChatLink) {
     if (link.kind === "file") {
@@ -2468,8 +2499,9 @@ export function App({
       }),
     [registry],
   );
-  /** Help or a management overlay holds input; panes stay rendered but inactive. */
-  const blocked = help || managementState.overlay.kind !== "closed";
+  /** Help, the file preview or a management overlay holds input; panes stay rendered but inactive. */
+  const blocked =
+    help || preview !== null || managementState.overlay.kind !== "closed";
   /** The prompt editor in the focused pane, when it shows its agent's own chat. */
   const focusedPaneEditor =
     current?.agentId && !providerView(current)
@@ -2512,12 +2544,15 @@ export function App({
     if (always) {
       event.preventDefault();
       event.stopPropagation();
+      // Whatever the shortcut opens takes the keyboard from the preview.
+      setPreview(null);
       act(always);
       return;
     }
     if (
       focus.pane === "permission" &&
       !help &&
+      preview === null &&
       subagentPopup === null &&
       managementState.overlay.kind === "closed" &&
       mode.kind !== "palette"
@@ -2681,6 +2716,7 @@ export function App({
     act,
     !terminalInput &&
       !help &&
+      preview === null &&
       subagentPopup === null &&
       managementState.overlay.kind === "closed" &&
       mode.kind !== "palette" &&
@@ -2690,304 +2726,249 @@ export function App({
   );
   return (
     <FileLinksContext value={fileLinks}>
-      <KeyRouterContext value={router}>
-        <box
-          flexDirection="column"
-          width={width}
-          height={height}
-          backgroundColor={theme.fg ? undefined : backgroundProp(theme.codeBg)}
-        >
-          <box flexDirection="row" flexGrow={1} minHeight={0}>
-            {sidebarShown ? (
-              <Sidebar
-                width={sidebarWidth}
-                focused={focus.pane === "list" && !overlayOpen}
-                onResize={setRequestedWidth}
-                sections={sections}
-                labels={(workspace) =>
-                  labelChips(workspace, labelState.host(workspace.id))
-                }
-                pending={
-                  new Map(
-                    workspaces.map((workspace) => [
-                      workspace.id,
-                      liveAgents
-                        .filter((agent) => agent.workspaceId === workspace.id)
-                        .reduce(
-                          (sum, agent) => sum + agent.pendingPermissions.length,
-                          0,
-                        ),
-                    ]),
-                  )
-                }
-                indicators={
-                  new Map(
-                    workspaces.map((workspace) => [
-                      workspace.id,
-                      groupIndicator(
-                        flat.filter(
-                          (agent) =>
-                            agent.workspaceId === workspace.id &&
-                            agent.archivedAt == null,
-                        ),
-                        acknowledged,
-                      ),
-                    ]),
-                  )
-                }
-                selectedId={selectedWorkspace?.id ?? null}
-                openId={activeWorkspaceId}
-                onSelect={openWorkspace}
-                onCreate={(project) => manager.createWorkspace(project)}
-                onContext={(workspace, x, y) =>
-                  manager.menu({ kind: "workspace", workspace }, x, y)
-                }
-                {...(directoryState.hosts
-                  ? { hosts: directoryState.hosts.labels }
-                  : {})}
-                {...(directoryState.offline
-                  ? { offline: directoryState.offline }
-                  : {})}
-                positions={
-                  hinting
-                    ? new Map(
-                        sidebarOrder
-                          .slice(0, 9)
-                          .map((workspace, index) => [workspace.id, index + 1]),
-                      )
-                    : undefined
-                }
-              />
-            ) : null}
-            <box width={area.width} height={area.height} flexDirection="column">
-              {terminalFull ? (
-                <WorkspaceTabs
-                  id="pane-tabs:terminal"
-                  width={area.width}
-                  tabs={tabs}
-                  indicators={tabIndicators}
-                  selected={tabKey}
-                  onSelect={openTab}
-                  onClose={(tab) => manager.closeTab(tab)}
-                  onCreate={() => act({ type: "tab.create" })}
-                  onContext={(tab, x, y) =>
-                    manager.menu({ kind: "tab", tab }, x, y)
-                  }
-                />
-              ) : null}
-              {terminalFull
-                ? terminalBody(focus.pane !== "list" && !overlayOpen)
-                : null}
-              {mainRects?.list && !layout.zoomedId ? (
-                <OthersList
-                  rect={mainRects.list}
-                  tabs={others}
-                  indicators={tabIndicators}
-                  selected={view.other}
+      <ImageCacheContext value={images}>
+        <KeyRouterContext value={router}>
+          <box
+            flexDirection="column"
+            width={width}
+            height={height}
+            backgroundColor={
+              theme.fg ? undefined : backgroundProp(theme.codeBg)
+            }
+          >
+            <box flexDirection="row" flexGrow={1} minHeight={0}>
+              {sidebarShown ? (
+                <Sidebar
+                  width={sidebarWidth}
                   focused={focus.pane === "list" && !overlayOpen}
-                  onSelect={(tab) => {
-                    showMainView({ ...view, other: tab.key }, null);
-                    setFocus({ pane: "list" });
-                  }}
-                  onContext={(tab, x, y) =>
-                    manager.menu({ kind: "tab", tab }, x, y)
+                  onResize={setRequestedWidth}
+                  sections={sections}
+                  labels={(workspace) =>
+                    labelChips(workspace, labelState.host(workspace.id))
+                  }
+                  pending={
+                    new Map(
+                      workspaces.map((workspace) => [
+                        workspace.id,
+                        liveAgents
+                          .filter((agent) => agent.workspaceId === workspace.id)
+                          .reduce(
+                            (sum, agent) =>
+                              sum + agent.pendingPermissions.length,
+                            0,
+                          ),
+                      ]),
+                    )
+                  }
+                  indicators={
+                    new Map(
+                      workspaces.map((workspace) => [
+                        workspace.id,
+                        groupIndicator(
+                          flat.filter(
+                            (agent) =>
+                              agent.workspaceId === workspace.id &&
+                              agent.archivedAt == null,
+                          ),
+                          acknowledged,
+                        ),
+                      ]),
+                    )
+                  }
+                  selectedId={selectedWorkspace?.id ?? null}
+                  openId={activeWorkspaceId}
+                  onSelect={openWorkspace}
+                  onCreate={(project) => manager.createWorkspace(project)}
+                  onContext={(workspace, x, y) =>
+                    manager.menu({ kind: "workspace", workspace }, x, y)
+                  }
+                  {...(directoryState.hosts
+                    ? { hosts: directoryState.hosts.labels }
+                    : {})}
+                  {...(directoryState.offline
+                    ? { offline: directoryState.offline }
+                    : {})}
+                  positions={
+                    hinting
+                      ? new Map(
+                          sidebarOrder
+                            .slice(0, 9)
+                            .map((workspace, index) => [
+                              workspace.id,
+                              index + 1,
+                            ]),
+                        )
+                      : undefined
                   }
                 />
               ) : null}
-              {mainRects && !layout.zoomedId
-                ? (["main", "list"] as const).map((handle) => {
-                    const rect = mainRects.handles[handle];
-                    return rect ? (
-                      <box
-                        key={handle}
-                        id={
-                          handle === "main"
-                            ? "main-view-divider"
-                            : "others-list-divider"
-                        }
-                        position="absolute"
-                        zIndex={1}
-                        left={rect.x}
-                        top={rect.y}
-                        width={rect.width}
-                        height={rect.height}
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                        }}
-                        onMouseDrag={(event) => {
-                          // The pane area starts at the screen's top left while main view hides the sidebar.
-                          showMainView(
-                            resizeMainView(view, area, handle, {
-                              x: event.x,
-                              y: event.y,
-                            }),
-                            null,
-                          );
-                          event.preventDefault();
-                          event.stopPropagation();
-                        }}
-                      />
-                    ) : null;
-                  })
-                : null}
-              {terminalFull
-                ? null
-                : all.map((pane, index) => {
-                    const rect =
-                      layout.zoomedId === pane.id ? area : rects.get(pane.id);
-                    if (!rect) return null;
-                    const agent = viewable.find((a) => a.id === pane.agentId);
-                    const store = stores.get(`${pane.id}:${pane.agentId}`);
-                    const focusedPane = pane.id === layout.focusedId;
-                    const provider = providerView(pane);
-                    const paneView = subagentsFor(pane);
-                    const paneActive =
-                      focusedPane && focus.pane !== "list" && !overlayOpen;
-                    function focusPane() {
-                      if (!focusedPane) setLayout((l) => focusIndex(l, index));
+              <box
+                width={area.width}
+                height={area.height}
+                flexDirection="column"
+              >
+                {terminalFull ? (
+                  <WorkspaceTabs
+                    id="pane-tabs:terminal"
+                    width={area.width}
+                    tabs={tabs}
+                    indicators={tabIndicators}
+                    selected={tabKey}
+                    onSelect={openTab}
+                    onClose={(tab) => manager.closeTab(tab)}
+                    onCreate={() => act({ type: "tab.create" })}
+                    onContext={(tab, x, y) =>
+                      manager.menu({ kind: "tab", tab }, x, y)
                     }
-                    return (
-                      <PaneFrame
-                        key={pane.id}
-                        paneId={pane.id}
-                        rect={rect}
-                        visible={
-                          !layout.zoomedId || layout.zoomedId === pane.id
-                        }
-                        focusedPane={focusedPane}
-                        active={paneActive}
-                        number={numbers ? index : null}
-                        tabs={
-                          mainOn
-                            ? paneStrip(
-                                view,
-                                tabs,
-                                pane.id === MAIN_PANE ? "main" : "other",
-                              )
-                            : paneTabs(agent)
-                        }
-                        indicators={tabIndicators}
-                        selectedTab={paneTabKey(pane)}
-                        onMouseDown={() => {
-                          if (!focusedPane) {
-                            focusPane();
-                            setFocus({ pane: "timeline" });
-                          } else if (focus.pane === "list")
-                            setFocus({ pane: "timeline" });
-                        }}
-                        onSelectTab={(tab) => {
-                          focusPane();
-                          openTab(tab);
-                        }}
-                        onCloseTab={(tab) => manager.closeTab(tab)}
-                        onCreateTab={() => {
-                          focusPane();
-                          act({ type: "tab.create" });
-                        }}
-                        onTabContext={(tab, x, y) =>
-                          manager.menu({ kind: "tab", tab }, x, y)
-                        }
-                      >
-                        {mainOn && pane.id === OTHER_PANE && otherTerminalId ? (
-                          terminalBody(paneActive)
-                        ) : provider && subagentTimelines ? (
-                          <box
-                            flexDirection="column"
-                            flexGrow={1}
-                            minHeight={0}
-                          >
-                            <TimelineView
-                              key={`subagent:${provider.id}`}
-                              store={subagentTimelines.get(provider)}
-                              agent={providerHeader(provider, agent?.cwd ?? "")}
-                              paneFocused={paneActive}
-                              focused={
-                                paneActive &&
-                                focus.pane === "timeline" &&
-                                mode.kind === "normal"
-                              }
-                              controls={(value) => {
-                                if (value) controls.current.set(pane.id, value);
-                                else controls.current.delete(pane.id);
-                              }}
-                              copying={paneActive && mode.kind === "copy"}
-                              hinting={paneActive && mode.kind === "hint"}
-                              onHintDone={() =>
-                                setMode({ kind: "normal", pending: "" })
-                              }
-                              onCopy={(effect) => {
-                                setMode({ kind: "normal", pending: "" });
-                                if (effect.kind === "yank")
-                                  copyRef.current(effect.text);
-                              }}
-                              onSearchStatus={(status) =>
-                                setSearchStatuses((previous) =>
-                                  previous.get(pane.id) === status
-                                    ? previous
-                                    : new Map(previous).set(pane.id, status),
+                  />
+                ) : null}
+                {terminalFull
+                  ? terminalBody(focus.pane !== "list" && !overlayOpen)
+                  : null}
+                {mainRects?.list && !layout.zoomedId ? (
+                  <OthersList
+                    rect={mainRects.list}
+                    tabs={others}
+                    indicators={tabIndicators}
+                    selected={view.other}
+                    focused={focus.pane === "list" && !overlayOpen}
+                    onSelect={(tab) => {
+                      showMainView({ ...view, other: tab.key }, null);
+                      setFocus({ pane: "list" });
+                    }}
+                    onContext={(tab, x, y) =>
+                      manager.menu({ kind: "tab", tab }, x, y)
+                    }
+                  />
+                ) : null}
+                {mainRects && !layout.zoomedId
+                  ? (["main", "list"] as const).map((handle) => {
+                      const rect = mainRects.handles[handle];
+                      return rect ? (
+                        <box
+                          key={handle}
+                          id={
+                            handle === "main"
+                              ? "main-view-divider"
+                              : "others-list-divider"
+                          }
+                          position="absolute"
+                          zIndex={1}
+                          left={rect.x}
+                          top={rect.y}
+                          width={rect.width}
+                          height={rect.height}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                          }}
+                          onMouseDrag={(event) => {
+                            // The pane area starts at the screen's top left while main view hides the sidebar.
+                            showMainView(
+                              resizeMainView(view, area, handle, {
+                                x: event.x,
+                                y: event.y,
+                              }),
+                              null,
+                            );
+                            event.preventDefault();
+                            event.stopPropagation();
+                          }}
+                        />
+                      ) : null;
+                    })
+                  : null}
+                {terminalFull
+                  ? null
+                  : all.map((pane, index) => {
+                      const rect =
+                        layout.zoomedId === pane.id ? area : rects.get(pane.id);
+                      if (!rect) return null;
+                      const agent = viewable.find((a) => a.id === pane.agentId);
+                      const store = stores.get(`${pane.id}:${pane.agentId}`);
+                      const focusedPane = pane.id === layout.focusedId;
+                      const provider = providerView(pane);
+                      const paneView = subagentsFor(pane);
+                      const paneActive =
+                        focusedPane && focus.pane !== "list" && !overlayOpen;
+                      function focusPane() {
+                        if (!focusedPane)
+                          setLayout((l) => focusIndex(l, index));
+                      }
+                      return (
+                        <PaneFrame
+                          key={pane.id}
+                          paneId={pane.id}
+                          rect={rect}
+                          visible={
+                            !layout.zoomedId || layout.zoomedId === pane.id
+                          }
+                          focusedPane={focusedPane}
+                          active={paneActive}
+                          number={numbers ? index : null}
+                          tabs={
+                            mainOn
+                              ? paneStrip(
+                                  view,
+                                  tabs,
+                                  pane.id === MAIN_PANE ? "main" : "other",
                                 )
-                              }
-                            />
-                            {paneView ? (
-                              <SubagentPill
-                                view={paneView}
-                                onOpen={() => openSubagents(index, pane.id)}
-                              />
-                            ) : null}
-                          </box>
-                        ) : agent && hostOffline(agent.workspaceId) ? (
-                          <text fg={foregroundProp(theme.muted)}>
-                            {HOST_OFFLINE}
-                          </text>
-                        ) : agent && store ? (
-                          <>
+                              : paneTabs(agent)
+                          }
+                          indicators={tabIndicators}
+                          selectedTab={paneTabKey(pane)}
+                          onMouseDown={() => {
+                            if (!focusedPane) {
+                              focusPane();
+                              setFocus({ pane: "timeline" });
+                            } else if (focus.pane === "list")
+                              setFocus({ pane: "timeline" });
+                          }}
+                          onSelectTab={(tab) => {
+                            focusPane();
+                            openTab(tab);
+                          }}
+                          onCloseTab={(tab) => manager.closeTab(tab)}
+                          onCreateTab={() => {
+                            focusPane();
+                            act({ type: "tab.create" });
+                          }}
+                          onTabContext={(tab, x, y) =>
+                            manager.menu({ kind: "tab", tab }, x, y)
+                          }
+                        >
+                          {mainOn &&
+                          pane.id === OTHER_PANE &&
+                          otherTerminalId ? (
+                            terminalBody(paneActive)
+                          ) : provider && subagentTimelines ? (
                             <box
                               flexDirection="column"
                               flexGrow={1}
                               minHeight={0}
-                              visible={!paneEditors.has(agent.id)}
                             >
-                              <AgentPane
-                                subagents={paneView}
-                                onOpenSubagents={() =>
-                                  openSubagents(index, pane.id)
-                                }
-                                key={`${agent.id}`}
-                                store={store}
-                                agent={agent}
+                              <TimelineView
+                                key={`subagent:${provider.id}`}
+                                store={subagentTimelines.get(provider)}
+                                agent={providerHeader(
+                                  provider,
+                                  agent?.cwd ?? "",
+                                )}
+                                paneFocused={paneActive}
                                 focused={
-                                  focusedPane &&
-                                  focus.pane !== "list" &&
-                                  !blocked &&
-                                  (mode.kind !== "palette" ||
-                                    returnMode.current.kind === "insert")
+                                  paneActive &&
+                                  focus.pane === "timeline" &&
+                                  mode.kind === "normal"
                                 }
-                                focus={focus}
-                                mode={
-                                  mode.kind === "palette"
-                                    ? returnMode.current
-                                    : mode
-                                }
-                                setFocus={setFocus}
-                                setMode={setMode}
-                                height={rect.height - 3}
-                                width={rect.width - 2}
-                                prefix={prefix}
                                 controls={(value) => {
                                   if (value)
                                     controls.current.set(pane.id, value);
                                   else controls.current.delete(pane.id);
                                 }}
-                                drafts={drafts}
-                                completions={commandPort}
-                                editPrompt={
-                                  canEditPrompt
-                                    ? editPromptInPane(agent)
-                                    : undefined
-                                }
-                                editRequest={
-                                  pane.id === layout.focusedId ? promptEdit : 0
+                                copying={paneActive && mode.kind === "copy"}
+                                hinting={paneActive && mode.kind === "hint"}
+                                onHintDone={() =>
+                                  setMode({ kind: "normal", pending: "" })
                                 }
                                 onCopy={(effect) => {
                                   setMode({ kind: "normal", pending: "" });
@@ -3001,131 +2982,240 @@ export function App({
                                       : new Map(previous).set(pane.id, status),
                                   )
                                 }
-                                unarchive={unarchiving.get(agent.id)}
-                                archivedWorkspace={sessionWorkspaces.get(
-                                  agent.id,
-                                )}
-                                onUnarchive={() => unarchive(agent)}
-                                queue={queues.forAgent(agent)}
-                                shortcut={shortcut}
-                                stopShortcut={
-                                  shortcut({ type: "stop" }) ?? "the stop key"
-                                }
                               />
+                              {paneView ? (
+                                <SubagentPill
+                                  view={paneView}
+                                  onOpen={() => openSubagents(index, pane.id)}
+                                />
+                              ) : null}
                             </box>
-                            {promptEditorBody(agent.id, paneActive, focusPane)}
-                          </>
-                        ) : (
-                          <text fg={foregroundProp(theme.fg)}>
-                            {(mainOn && pane.id === OTHER_PANE
-                              ? otherPaneHint(
-                                  view,
-                                  tabs,
-                                  shortcut({ type: "tab.create" }) ?? "Ctrl-K",
-                                )
-                              : null) ??
-                              (pane.agentId
-                                ? "Loading…"
-                                : "No agent. Pick one in the sidebar (Tab) or Ctrl-K.")}
-                          </text>
-                        )}
-                      </PaneFrame>
-                    );
-                  })}
+                          ) : agent && hostOffline(agent.workspaceId) ? (
+                            <text fg={foregroundProp(theme.muted)}>
+                              {HOST_OFFLINE}
+                            </text>
+                          ) : agent && store ? (
+                            <>
+                              <box
+                                flexDirection="column"
+                                flexGrow={1}
+                                minHeight={0}
+                                visible={!paneEditors.has(agent.id)}
+                              >
+                                <AgentPane
+                                  subagents={paneView}
+                                  onOpenSubagents={() =>
+                                    openSubagents(index, pane.id)
+                                  }
+                                  key={`${agent.id}`}
+                                  store={store}
+                                  agent={agent}
+                                  focused={
+                                    focusedPane &&
+                                    focus.pane !== "list" &&
+                                    !blocked &&
+                                    (mode.kind !== "palette" ||
+                                      returnMode.current.kind === "insert")
+                                  }
+                                  focus={focus}
+                                  mode={
+                                    mode.kind === "palette"
+                                      ? returnMode.current
+                                      : mode
+                                  }
+                                  setFocus={setFocus}
+                                  setMode={setMode}
+                                  height={rect.height - 3}
+                                  width={rect.width - 2}
+                                  prefix={prefix}
+                                  controls={(value) => {
+                                    if (value)
+                                      controls.current.set(pane.id, value);
+                                    else controls.current.delete(pane.id);
+                                  }}
+                                  drafts={drafts}
+                                  completions={commandPort}
+                                  editPrompt={
+                                    canEditPrompt
+                                      ? editPromptInPane(agent)
+                                      : undefined
+                                  }
+                                  editRequest={
+                                    pane.id === layout.focusedId
+                                      ? promptEdit
+                                      : 0
+                                  }
+                                  onCopy={(effect) => {
+                                    setMode({ kind: "normal", pending: "" });
+                                    if (effect.kind === "yank")
+                                      copyRef.current(effect.text);
+                                  }}
+                                  onSearchStatus={(status) =>
+                                    setSearchStatuses((previous) =>
+                                      previous.get(pane.id) === status
+                                        ? previous
+                                        : new Map(previous).set(
+                                            pane.id,
+                                            status,
+                                          ),
+                                    )
+                                  }
+                                  unarchive={unarchiving.get(agent.id)}
+                                  archivedWorkspace={sessionWorkspaces.get(
+                                    agent.id,
+                                  )}
+                                  onUnarchive={() => unarchive(agent)}
+                                  queue={queues.forAgent(agent)}
+                                  shortcut={shortcut}
+                                  stopShortcut={
+                                    shortcut({ type: "stop" }) ?? "the stop key"
+                                  }
+                                />
+                              </box>
+                              {promptEditorBody(
+                                agent.id,
+                                paneActive,
+                                focusPane,
+                              )}
+                            </>
+                          ) : (
+                            <text fg={foregroundProp(theme.fg)}>
+                              {(mainOn && pane.id === OTHER_PANE
+                                ? otherPaneHint(
+                                    view,
+                                    tabs,
+                                    shortcut({ type: "tab.create" }) ??
+                                      "Ctrl-K",
+                                  )
+                                : null) ??
+                                (pane.agentId
+                                  ? "Loading…"
+                                  : "No agent. Pick one in the sidebar (Tab) or Ctrl-K.")}
+                            </text>
+                          )}
+                        </PaneFrame>
+                      );
+                    })}
+              </box>
             </box>
-          </box>
-          {subagentPopup !== null ? (
-            <SubagentPopup
-              rows={popupRows(
-                (() => {
-                  const pane = all.find((p) => p.id === subagentPopup);
-                  return pane ? subagentsFor(pane) : null;
-                })(),
-              )}
-              onSelect={(row) => chooseSubagent(subagentPopup, row)}
-              onClose={() => setSubagentPopup(null)}
-            />
-          ) : null}
-          {help ? (
-            <ShortcutPopup
-              prefix={prefixLabel(prefix)}
-              bindings={bindings}
-              onClose={() => setHelp(false)}
-            />
-          ) : null}
-          <ManagementOverlayView
-            overlay={managementState.overlay}
-            manager={manager}
-            registry={registry}
-            completions={commandPort}
-            onLabels={openLabels}
-            canPin={(workspace) => workspacePins?.canPin(workspace.id) ?? false}
-            onPin={(workspace, pinned) => {
-              manager.close();
-              setPinned(workspace, pinned);
-            }}
-            readAction={readActionFor}
-            onMark={(workspace, kind) => {
-              manager.close();
-              markWorkspace(workspace, kind);
-            }}
-            canMakeMain={(tab) =>
-              canBeMain(tab) &&
-              tab.agent.workspaceId === mainWorkspaceId &&
-              !(mainOn && tab.agent.id === view.mainAgentId)
-            }
-            onMakeMain={(tab) => {
-              manager.close();
-              promoteTab(tab);
-            }}
-          />
-          {mode.kind === "palette" ? (
-            <CommandCenter
+            {subagentPopup !== null ? (
+              <SubagentPopup
+                rows={popupRows(
+                  (() => {
+                    const pane = all.find((p) => p.id === subagentPopup);
+                    return pane ? subagentsFor(pane) : null;
+                  })(),
+                )}
+                onSelect={(row) => chooseSubagent(subagentPopup, row)}
+                onClose={() => setSubagentPopup(null)}
+              />
+            ) : null}
+            {help ? (
+              <ShortcutPopup
+                prefix={prefixLabel(prefix)}
+                bindings={bindings}
+                onClose={() => setHelp(false)}
+              />
+            ) : null}
+            {preview && agentFiles ? (
+              <PreviewOverlay
+                target={preview}
+                files={agentFiles}
+                onClose={() => setPreview(null)}
+                onEdit={() => {
+                  setPreview(null);
+                  const workspace = workspaceOf(preview.agentId);
+                  if (workspace)
+                    manager.openFile(workspace, preview.link, fileEditor);
+                }}
+                onOpen={() =>
+                  openWithSystem(
+                    preview.agentId,
+                    systemOpen(preview.link.path, {
+                      remote: isRemoteAgent(preview.agentId),
+                      home: homedir(),
+                    }),
+                  )
+                }
+              />
+            ) : null}
+            <ManagementOverlayView
+              overlay={managementState.overlay}
+              manager={manager}
               registry={registry}
-              initialStep={paletteStep}
               completions={commandPort}
-              shortcut={shortcut}
-              onClose={() => setMode(returnMode.current)}
+              onLabels={openLabels}
+              canPin={(workspace) =>
+                workspacePins?.canPin(workspace.id) ?? false
+              }
+              onPin={(workspace, pinned) => {
+                manager.close();
+                setPinned(workspace, pinned);
+              }}
+              readAction={readActionFor}
+              onMark={(workspace, kind) => {
+                manager.close();
+                markWorkspace(workspace, kind);
+              }}
+              canMakeMain={(tab) =>
+                canBeMain(tab) &&
+                tab.agent.workspaceId === mainWorkspaceId &&
+                !(mainOn && tab.agent.id === view.mainAgentId)
+              }
+              onMakeMain={(tab) => {
+                manager.close();
+                promoteTab(tab);
+              }}
             />
-          ) : null}
-          {error || directoryState.error ? (
-            <text fg={foregroundProp(theme.error)}>
-              {error || directoryState.error}
-            </text>
-          ) : null}
-          <StatusBar
-            loading={managementState.operation.kind === "running"}
-            onHelp={() => {
-              manager.close();
-              setHelp(true);
-            }}
-            label={statusLabel({
-              label,
-              quitPending: quitNotice !== null,
-              queued: quitNotice === null ? 0 : queues.total(),
-              notice: notice?.text ?? null,
-              operation:
-                managementState.operation.kind === "idle"
-                  ? null
-                  : managementState.operation.message,
-              createError: createError?.message ?? null,
-              filter: filterNote(filterKeys, allLabels),
-            })}
-            connection={connection}
-            usage={usage}
-            usageConfig={usageConfig}
-            contextWindow={contextWindow(
-              usageSinceClear(focusedAgent?.lastUsage, focusedClearedUsage),
-            )}
-            timeline={terminalId ? null : timeline}
-            mode={mode}
-            terminalInput={terminalInput}
-            context={keyContext}
-            searchStatus={searchStatuses.get(layout.focusedId) ?? ""}
-            bindings={bindings}
-          />
-        </box>
-      </KeyRouterContext>
+            {mode.kind === "palette" ? (
+              <CommandCenter
+                registry={registry}
+                initialStep={paletteStep}
+                completions={commandPort}
+                shortcut={shortcut}
+                onClose={() => setMode(returnMode.current)}
+              />
+            ) : null}
+            {error || directoryState.error ? (
+              <text fg={foregroundProp(theme.error)}>
+                {error || directoryState.error}
+              </text>
+            ) : null}
+            <StatusBar
+              loading={managementState.operation.kind === "running"}
+              onHelp={() => {
+                manager.close();
+                setPreview(null);
+                setHelp(true);
+              }}
+              label={statusLabel({
+                label,
+                quitPending: quitNotice !== null,
+                queued: quitNotice === null ? 0 : queues.total(),
+                notice: notice?.text ?? null,
+                operation:
+                  managementState.operation.kind === "idle"
+                    ? null
+                    : managementState.operation.message,
+                createError: createError?.message ?? null,
+                filter: filterNote(filterKeys, allLabels),
+              })}
+              connection={connection}
+              usage={usage}
+              usageConfig={usageConfig}
+              contextWindow={contextWindow(
+                usageSinceClear(focusedAgent?.lastUsage, focusedClearedUsage),
+              )}
+              timeline={terminalId ? null : timeline}
+              mode={mode}
+              terminalInput={terminalInput}
+              context={keyContext}
+              searchStatus={searchStatuses.get(layout.focusedId) ?? ""}
+              bindings={bindings}
+            />
+          </box>
+        </KeyRouterContext>
+      </ImageCacheContext>
     </FileLinksContext>
   );
 }

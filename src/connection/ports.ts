@@ -264,6 +264,30 @@ export interface HostFilesPort {
   read(cwd: string, path: string): Promise<string | null>;
   remove(cwd: string, path: string): Promise<void>;
 }
+/** A file's bytes as the daemon host reports them. */
+export interface FileContent {
+  bytes: Uint8Array;
+  /** The daemon's guess, such as `image/png` or `text/plain`. */
+  mime: string;
+}
+export interface FileReadOptions {
+  maxBytes: number;
+  /** Bounds the whole transfer; 0 waits as long as the connection lives. Daemon default when absent. */
+  timeoutMs?: number;
+}
+/** Whole files from the daemon host: a baseline request, no feature flag. */
+export interface FileContentPort {
+  /** `path` is absolute or `~/…`. Rejects when the file is missing or larger than `maxBytes`. */
+  read(path: string, options: FileReadOptions): Promise<FileContent>;
+}
+/** `FileContentPort` on the host that owns an agent. */
+export interface AgentFilesPort {
+  read(
+    agentId: string,
+    path: string,
+    options: FileReadOptions,
+  ): Promise<FileContent>;
+}
 /** A checkout's git state; `baseRef` is the daemon-reported default or comparison branch. */
 export interface CheckoutState {
   branch: string | null;

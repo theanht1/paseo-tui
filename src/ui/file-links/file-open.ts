@@ -1,13 +1,25 @@
 import { posix } from "node:path";
 
-/** How a chat file link opens: in the terminal editor, with the OS opener, or not at all. */
+/** What the preview overlay draws: rendered markdown, or a decoded image. */
+export type PreviewView = "markdown" | "image";
+/** How a chat file link opens: in the terminal editor, the preview overlay, or with the OS opener of this machine. */
 export type FileOpen =
   | { kind: "editor" }
-  | { kind: "system"; path: string }
-  | { kind: "unavailable"; message: string };
+  | { kind: "preview"; view: PreviewView }
+  | { kind: "system"; path: string; fetch: boolean };
 
-/** Images, video, audio, PDFs, office documents and fonts; everything else is edited as text. */
-const NON_TEXT = new Set([
+/** Previewed in the terminal; images are the formats OpenTUI decodes. */
+const PREVIEW = new Map<string, PreviewView>([
+  ["md", "markdown"],
+  ["markdown", "markdown"],
+  ...(["png", "jpg", "jpeg", "webp", "gif"] as const).map(
+    (extension) => [extension, "image"] as const,
+  ),
+]);
+
+/** Rendered or played by another program: web pages, images, video, audio, PDFs, office documents and fonts. */
+const OUTSIDE = new Set([
+  ...["html", "htm", "svg"],
   ...["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico"],
   ...["heic", "heif", "avif", "psd", "raw"],
   ...["mp4", "m4v", "mov", "avi", "mkv", "webm", "wmv", "flv", "mpg", "mpeg"],
@@ -17,28 +29,35 @@ const NON_TEXT = new Set([
   ...["ttf", "otf", "woff", "woff2"],
 ]);
 
-function isText(path: string) {
-  const extension = posix.extname(path).slice(1).toLowerCase();
-  return !NON_TEXT.has(extension);
+function extensionOf(path: string) {
+  return posix.extname(path).slice(1).toLowerCase();
+}
+
+/** Opens a host path locally, fetching a copy when the host is remote. */
+export function systemOpen(
+  path: string,
+  where: { remote: boolean; home: string },
+): Extract<FileOpen, { kind: "system" }> {
+  return {
+    kind: "system",
+    path:
+      !where.remote && path.startsWith("~/")
+        ? posix.join(where.home, path.slice(2))
+        : path,
+    fetch: where.remote,
+  };
 }
 
 /**
- * Text opens in the terminal editor on the daemon host. Other files open with the
- * OS opener of the machine running the TUI, which only reaches them when the
- * agent's daemon runs on this machine too.
+ * Markdown and images open in the preview when one can load them (from any host); other text
+ * opens in the host's terminal editor; rendered files use the local OS opener.
  */
 export function fileOpen(
   path: string,
-  where: { remote: boolean; home: string },
+  where: { remote: boolean; home: string; preview: boolean },
 ): FileOpen {
-  if (isText(path)) return { kind: "editor" };
-  if (where.remote)
-    return {
-      kind: "unavailable",
-      message: `${posix.basename(path)} is not a text file and lives on another machine`,
-    };
-  return {
-    kind: "system",
-    path: path.startsWith("~/") ? posix.join(where.home, path.slice(2)) : path,
-  };
+  const extension = extensionOf(path);
+  const view = PREVIEW.get(extension);
+  if (where.preview && view) return { kind: "preview", view };
+  return OUTSIDE.has(extension) ? systemOpen(path, where) : { kind: "editor" };
 }

@@ -134,6 +134,7 @@ function host(
     },
     completions: { commands: unexpected, files: unexpected },
     directories: { list: unexpected },
+    fileContent: { read: unexpected },
     history: {
       searchable: id === "home",
       async list() {
@@ -870,4 +871,27 @@ it("keeps the label view non-authoritative until every configured host has liste
   live = [local, build];
   emitter.notify();
   expect(multi.labels.getSnapshot().authoritative).toBe(true);
+});
+
+it("reads file bytes from the agent's host rather than the focused host", async () => {
+  const { multi, hosts, calls } = setup();
+  const bytes = new Uint8Array([0, 255, 128]);
+  for (const host of hosts.getSnapshot()) {
+    host.live.session.fileContent = {
+      async read(path, options) {
+        calls.push(
+          `${host.id}.fileContent(${path}, ${options.maxBytes}, ${options.timeoutMs})`,
+        );
+        return { bytes, mime: "image/png" };
+      },
+    };
+  }
+  multi.agents.getSnapshot();
+  expect(
+    await multi.agentFiles.read("a2", "~/shot.png", {
+      maxBytes: 512,
+      timeoutMs: 0,
+    }),
+  ).toEqual({ bytes, mime: "image/png" });
+  expect(calls).toEqual(["build.fileContent(~/shot.png, 512, 0)"]);
 });

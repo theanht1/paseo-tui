@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { PaseoAgent, PaseoProject } from "@getpaseo/client";
 import type { createHostClient } from "@getpaseo/client/node";
 import type {
@@ -11,6 +12,7 @@ import type {
   CompletionPort,
   DirectoryPort,
   DraftCommandConfig,
+  FileContentPort,
   HistoryPort,
   HostFilesPort,
   HostInfoPort,
@@ -674,6 +676,36 @@ export function createDirectoryAdapter(daemon: {
         name: entry.name,
         kind: entry.kind,
       }));
+    },
+  };
+}
+
+export interface FileContentDaemon {
+  readFile(
+    cwd: string,
+    path: string,
+    requestId?: string,
+    maxBytes?: number,
+    timeout?: number,
+  ): Promise<{ bytes: Uint8Array; mime: string }>;
+}
+/**
+ * Baseline file read (no feature flag). Like the directory listing, the request is rooted at
+ * the file's own directory: that keeps it inside the daemon's scope check, and the daemon expands `~`.
+ */
+export function createFileContentAdapter(
+  daemon: FileContentDaemon,
+): FileContentPort {
+  return {
+    async read(path, { maxBytes, timeoutMs }) {
+      const { bytes, mime } = await daemon.readFile(
+        posix.dirname(path),
+        posix.basename(path),
+        undefined,
+        maxBytes,
+        timeoutMs,
+      );
+      return { bytes, mime };
     },
   };
 }

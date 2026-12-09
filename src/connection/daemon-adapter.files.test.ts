@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import {
+  createFileContentAdapter,
   createHostFilesAdapter,
+  type FileContentDaemon,
   type HostFilesDaemon,
 } from "./daemon-adapter.js";
 
@@ -45,4 +47,40 @@ test("removes a host file, and says why when the daemon could not", async () => 
 test("has no host files without fsEntryOps", () => {
   expect(fake({}).port).toBeNull();
   expect(fake(undefined).port).toBeNull();
+});
+
+test.each([
+  ["/repo/docs/shot.png", "/repo/docs", "shot.png"],
+  ["~/notes/a.md", "~/notes", "a.md"],
+])(
+  "reads %s from its own directory with transfer limits",
+  async (path, cwd, name) => {
+    const calls: Parameters<FileContentDaemon["readFile"]>[] = [];
+    const bytes = new Uint8Array([0, 255, 128, 10]);
+    const daemon: FileContentDaemon = {
+      async readFile(...args) {
+        calls.push(args);
+        return { bytes, mime: "image/png", size: bytes.length, kind: "image" };
+      },
+    };
+    const result = await createFileContentAdapter(daemon).read(path, {
+      maxBytes: 1024,
+      timeoutMs: 0,
+    });
+    expect(calls).toEqual([[cwd, name, undefined, 1024, 0]]);
+    expect(result).toEqual({ bytes, mime: "image/png" });
+    expect(result.bytes).toBe(bytes);
+  },
+);
+
+test("passes daemon file read failures through unchanged", async () => {
+  const error = Error("File is too large to display");
+  const port = createFileContentAdapter({
+    async readFile() {
+      throw error;
+    },
+  });
+  await expect(port.read("/repo/large.png", { maxBytes: 10 })).rejects.toBe(
+    error,
+  );
 });

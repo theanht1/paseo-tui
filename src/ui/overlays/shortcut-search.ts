@@ -4,6 +4,9 @@ import {
 } from "@getpaseo/protocol/search/text-match";
 import { createEmitter } from "../../state/emitter.js";
 import type { Stroke } from "../input/keymap.js";
+import type { ShortcutScroll } from "./scroll.js";
+
+export type { ShortcutScroll } from "./scroll.js";
 export interface ShortcutRow {
   section: string;
   keys: string;
@@ -30,10 +33,6 @@ export function filterShortcuts(
     .sort((a, b) => compareMatchScores(a.score, b.score))
     .map(({ row }) => row);
 }
-export type ShortcutScroll = {
-  scroll: "line" | "half" | "page" | "edge";
-  dir: 1 | -1;
-};
 /** Opens in normal mode (vim keys scroll the list); `/` or `i` types a filter. */
 export function createShortcutSearch() {
   const emitter = createEmitter();

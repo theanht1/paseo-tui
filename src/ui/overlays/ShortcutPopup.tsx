@@ -12,6 +12,7 @@ import {
 } from "../render/theme.js";
 import { useStore } from "../use-store.js";
 import { popupRect } from "./popup-layout.js";
+import { applyScroll } from "./scroll.js";
 import { createShortcutSearch, filterShortcuts } from "./shortcut-search.js";
 export function ShortcutPopup({
   prefix,
@@ -40,22 +41,8 @@ export function ShortcutPopup({
     event.preventDefault();
     event.stopPropagation();
     if (result === "close") onClose();
-    else if (typeof result === "object") {
-      const box = scroll.current;
-      if (!box) return;
-      const page = Math.max(1, box.height - 1);
-      if (result.scroll === "edge")
-        box.scrollTo(result.dir > 0 ? Number.POSITIVE_INFINITY : 0);
-      else
-        box.scrollBy(
-          result.dir *
-            (result.scroll === "line"
-              ? 1
-              : result.scroll === "half"
-                ? Math.max(1, Math.floor(box.height / 2))
-                : page),
-        );
-    }
+    else if (typeof result === "object" && scroll.current)
+      applyScroll(scroll.current, result);
   });
   const rows = filterShortcuts(helpRows(prefix, bindings), state.query);
   const sections = [...new Set(rows.map((row) => row.section))];
