@@ -30,6 +30,7 @@ class FakePort implements AgentPort {
   respondToPermission = async () => {};
   setMode = async () => null;
   setModel = async () => {};
+  setFeature = async () => {};
   rename = async () => {};
   archive = async () => {};
   async cancel() {

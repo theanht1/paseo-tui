@@ -123,7 +123,16 @@ it("pauses a schedule from the Command Center only after confirming", async () =
     undefined,
     undefined,
     {
-      schedules,
+      schedules: {
+        hosts: () => [
+          {
+            id: "local",
+            label: "local",
+            port: schedules,
+            unavailable: () => null,
+          },
+        ],
+      },
     },
   );
   app.stdin.write(":");

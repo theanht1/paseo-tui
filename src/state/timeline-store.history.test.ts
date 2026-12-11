@@ -89,6 +89,7 @@ function setup(history: AgentHistoryPort | null = new FakeHistory()) {
     respondToPermission: async () => {},
     setMode: async () => null,
     setModel: async () => {},
+    setFeature: async () => {},
     rename: async () => {},
     archive: async () => {},
     cancel: async () => {},

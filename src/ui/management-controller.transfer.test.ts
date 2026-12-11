@@ -232,6 +232,7 @@ describe("Transfer agents", () => {
           provider: "claude/sonnet",
           modeId: "auto",
           thinkingOptionId: "high",
+          featureValues: { fast_mode: false, ultracode: false },
         },
       }),
     ]);

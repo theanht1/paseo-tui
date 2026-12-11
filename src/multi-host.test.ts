@@ -619,7 +619,10 @@ it("follows the startup host's current connection for status, usage and schedule
     health: expected(["home"]),
   };
   const multi = createMultiHost(hosts);
-  const { status, usage, schedules } = multi.startup;
+  const { status, usage } = multi.startup;
+  expect(multi.schedules.hosts()[0]?.unavailable()).toBe(
+    "local is offline, reconnecting…",
+  );
   let changes = 0;
   status.subscribe(() => changes++);
   usage?.subscribe(() => {});
@@ -638,7 +641,9 @@ it("follows the startup host's current connection for status, usage and schedule
   expect(changes).toBeGreaterThan(0);
   expect(status.getSnapshot().status).toBe("connected");
   expect(usage?.getSnapshot()).toBe(ready);
-  expect((await schedules.list()).map((schedule) => schedule.id)).toEqual([
+  const [home] = multi.schedules.hosts();
+  expect(home?.unavailable()).toBeNull();
+  expect((await home?.port.list())?.map((schedule) => schedule.id)).toEqual([
     "new",
   ]);
 });

@@ -12,7 +12,6 @@ import type {
   DirectoryPort,
   HistoryEntry,
   ProviderSubagent,
-  SchedulePort,
   TerminalStreamPort,
 } from "../connection/ports.js";
 import type { AgentsSnapshot } from "../state/agents-store.js";
@@ -221,7 +220,7 @@ import {
   ThemeContext,
 } from "./render/theme.js";
 import { StatusBar } from "./StatusBar.js";
-import { scheduleDeps } from "./schedules/schedule-deps.js";
+import { type ScheduleHosts, scheduleDeps } from "./schedules/schedule-deps.js";
 import { statusLabel } from "./status-hints.js";
 import { SubagentPill } from "./subagents/SubagentPill.js";
 import { SubagentPopup } from "./subagents/SubagentPopup.js";
@@ -350,8 +349,8 @@ export interface AppProps {
   /** Provider usage meters; absent when the daemon reports no usage. */
   usage?: UsageStore;
   usageConfig?: UsageConfig;
-  /** Daemon schedules for the Command Center's Schedules view. */
-  schedules?: SchedulePort;
+  /** Each host's schedules for the Command Center's Schedules view. */
+  schedules?: ScheduleHosts;
   /** Past sessions across hosts (`H`); archived ones open view-only. */
   history?: SessionHistory;
   /** True while the jump modifier is held; the sidebar then shows each workspace's number. */
@@ -446,7 +445,7 @@ export function App({
     previousHealth.current = health;
     if (notices.length) setNotice({ text: notices.join(" · ") });
   }, [health]);
-  /** Usage and schedules come from the startup host; while it is offline they wait. */
+  /** Usage comes from the startup host; while it is offline it waits. */
   const startupUnavailable = () =>
     connection.getSnapshot().status === "connected" ? null : HOST_UNAVAILABLE;
   const copyRef = useRef(copy);
@@ -2441,13 +2440,12 @@ export function App({
       bindings,
       schedules:
         schedules &&
-        scheduleDeps(schedules, {
+        scheduleDeps(schedules.hosts(), {
           notify: (text) => setNotice({ text }),
           agents: flat,
           focusedAgent,
           open,
           createAgent,
-          unavailable: startupUnavailable,
         }),
       usage,
       usageConfig,

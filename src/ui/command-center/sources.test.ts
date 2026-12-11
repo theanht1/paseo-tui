@@ -186,6 +186,7 @@ function controls(value: PaseoAgent) {
     cancel: async () => {},
     setMode: async () => null,
     setModel: async () => {},
+    setFeature: async () => {},
     rename: async () => {},
     archive: async () => {
       archived++;
@@ -209,6 +210,16 @@ it("hides set mode with fewer than two modes", () => {
   expect(
     controls(agent("a")).items.some((item) => item.id === "set-mode"),
   ).toBe(false);
+});
+it("offers the agent's on/off features next to its settings", () => {
+  const ids = controls(
+    agent("a", {
+      features: [
+        { type: "toggle", id: "fast_mode", label: "Fast", value: false },
+      ],
+    }),
+  ).items.map((item) => item.id);
+  expect(ids).toContain("feature:fast_mode");
 });
 it("marks the current mode in choices", async () => {
   const { items } = controls(

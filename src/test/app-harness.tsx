@@ -309,6 +309,10 @@ export class FakeAgent implements AgentPort {
   async setModel(id: string) {
     this.models.push(id);
   }
+  features: [string, boolean][] = [];
+  async setFeature(id: string, value: boolean) {
+    this.features.push([id, value]);
+  }
   async rename(name: string) {
     this.names.push(name);
   }

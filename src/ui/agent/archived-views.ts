@@ -146,5 +146,8 @@ export function viewOnlyCommands<T extends { id: string }>(
 ): T[] {
   return agent.archivedAt == null
     ? items
-    : items.filter((item) => !MUTATING_COMMANDS.has(item.id));
+    : items.filter(
+        (item) =>
+          !MUTATING_COMMANDS.has(item.id) && !item.id.startsWith("feature:"),
+      );
 }

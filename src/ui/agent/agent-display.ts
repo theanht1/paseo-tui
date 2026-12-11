@@ -11,6 +11,12 @@ export function agentGlyph(agent: PaseoAgent): {
     return { glyph: "✕", color: "red" };
   return { glyph: "○", color: "gray" };
 }
+/** Labels of the agent's on/off features that are on, such as Claude's Fast and Ultracode. */
+export function activeToggleLabels(agent: Pick<PaseoAgent, "features">) {
+  return (agent.features ?? []).flatMap((feature) =>
+    feature.type === "toggle" && feature.value ? [feature.label] : [],
+  );
+}
 export function agentName(agent: Pick<PaseoAgent, "id" | "title">): string {
   return agent.title ?? agent.id.slice(0, 8);
 }

@@ -15,6 +15,7 @@ import type {
   ProjectPort,
 } from "../../connection/ports.js";
 import type { CreateAgentInput } from "../../state/ports.js";
+import { newAgentFeatureValues } from "../agent/new-agent-features.js";
 import type { EditorTerminal } from "../file-links/editor-terminal.js";
 import { defaultBaseBranch } from "./base-branch.js";
 import type { WorktreeSpec } from "./workspace-transfer.js";
@@ -81,6 +82,7 @@ function agentOptions(input: CreateAgentInput): PaseoAgentCreateOptions {
         ? { thinkingOptionId: input.thinkingOptionId }
         : {}),
       ...(input.modeId ? { modeId: input.modeId } : {}),
+      ...newAgentFeatureValues(input.provider),
     },
     ...(input.title ? { title: input.title } : {}),
     ...(input.prompt ? { prompt: input.prompt } : {}),

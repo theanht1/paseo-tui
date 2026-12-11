@@ -22,7 +22,11 @@ import {
   useState,
 } from "react";
 import type { TimelineStore } from "../../state/timeline-store.js";
-import { agentName, shortPath } from "../agent/agent-display.js";
+import {
+  activeToggleLabels,
+  agentName,
+  shortPath,
+} from "../agent/agent-display.js";
 import { WorkingIndicator } from "../agent/WorkingIndicator.js";
 import {
   type CopyEffect,
@@ -336,6 +340,7 @@ export type TimelineAgent = Pick<
   | "status"
   | "cwd"
   | "activeTurn"
+  | "features"
 >;
 export function TimelineView({
   store,
@@ -789,8 +794,16 @@ export function TimelineView({
         {agent.provider}
         {agent.model ? `/${agent.model}` : ""}
         {modeLabel ? ` · ${modeLabel}` : ""}
-        {thinking ? ` · ${thinking}` : ""} · {agent.status} ·{" "}
-        {shortPath(agent.cwd)}
+        {thinking ? ` · ${thinking}` : ""}
+        {activeToggleLabels(agent).map((label) => (
+          <span key={label}>
+            {" · "}
+            <span fg={foregroundProp(context.theme.warn)}>
+              <strong>{label}</strong>
+            </span>
+          </span>
+        ))}
+        {` · ${agent.status} · ${shortPath(agent.cwd)}`}
       </text>
       {snapshot.status === "loading" ? (
         <text fg={foregroundProp(context.theme.fg)}>Loading history…</text>

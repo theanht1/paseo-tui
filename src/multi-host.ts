@@ -31,6 +31,7 @@ import {
 import type { TimelineStore } from "./state/timeline-store.js";
 import type { UsageSnapshot, UsageStore } from "./state/usage-store.js";
 import { mergeHosts } from "./ui/hosts/merge.js";
+import type { ScheduleHosts } from "./ui/schedules/schedule-deps.js";
 import type { ExternalStore } from "./ui/use-store.js";
 import type { WorkspaceActions } from "./ui/workspace/workspace-actions.js";
 import type { DirectorySnapshot } from "./ui/workspace/workspace-directory.js";
@@ -131,7 +132,8 @@ export function windowLabel(
  * projects (merged by repository) and workspaces in one list, and each action sent
  * to the host that owns its agent, workspace or terminal. Things with no owner
  * (directory search, slash commands, file links, new agents) go to the host of the
- * focused workspace; usage and schedules come from the first (startup) host.
+ * focused workspace; usage comes from the first (startup) host, and schedules from
+ * every host.
  */
 export function createMultiHost(
   hosts: ExternalStore<readonly Host[]> & {
@@ -463,7 +465,6 @@ export function createMultiHost(
     },
   };
   const actions = (host: Host) => host.live.session.management;
-  const startupSchedules = () => first().live.session.schedules;
   const startup = {
     status: combineStores({
       sources: hosts,
@@ -484,16 +485,17 @@ export function createMultiHost(
           close() {},
         }
       : undefined,
-    schedules: {
-      list: () => startupSchedules().list(),
-      inspect: (id) => startupSchedules().inspect(id),
-      logs: (id) => startupSchedules().logs(id),
-      pause: (id) => startupSchedules().pause(id),
-      resume: (id) => startupSchedules().resume(id),
-      runOnce: (id) => startupSchedules().runOnce(id),
-      remove: (id) => startupSchedules().remove(id),
-      create: (input) => startupSchedules().create(input),
-    } satisfies SchedulePort,
+  };
+  /** Each connected host's schedules, the startup host first. */
+  const schedules: ScheduleHosts = {
+    hosts: () =>
+      list().map((host) => ({
+        id: host.id,
+        label: host.label,
+        port: host.live.session.schedules,
+        unavailable: () =>
+          online(host) ? null : `${host.label} is offline, reconnecting…`,
+      })),
   };
 
   const management: WorkspaceActions = {
@@ -678,7 +680,8 @@ export function createMultiHost(
     focus(workspaceId: string | null) {
       focused = workspaceId;
     },
-    /** The startup host's status, usage and schedules, following it across reconnects. */
+    /** The startup host's status and usage, following it across reconnects. */
     startup,
+    schedules,
   };
 }

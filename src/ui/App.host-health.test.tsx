@@ -157,6 +157,7 @@ const schedules: SchedulePort = {
 };
 
 it("shows usage and schedules as unavailable while the startup host is offline", async () => {
+  let offline = false;
   const { app, connection } = await setup(
     agents,
     24,
@@ -166,10 +167,24 @@ it("shows usage and schedules as unavailable while the startup host is offline",
     undefined,
     undefined,
     undefined,
-    { usage, schedules },
+    {
+      usage,
+      schedules: {
+        hosts: () => [
+          {
+            id: "local",
+            label: "local",
+            port: schedules,
+            unavailable: () =>
+              offline ? "Unavailable · host offline, reconnecting…" : null,
+          },
+        ],
+      },
+    },
   );
   await settle();
   expect(app.lastFrame()).toContain("claude 62%");
+  offline = true;
   connection.emit({ status: "disconnected", reason: "Transport closed" });
   await settle();
   expect(app.lastFrame()).toContain("usage unavailable");

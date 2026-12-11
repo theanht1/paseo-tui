@@ -134,6 +134,7 @@ export function createProviderSubagentStore(port: ProviderSubagentPort) {
         respondToPermission: reject,
         setMode: reject,
         setModel: reject,
+        setFeature: reject,
         rename: reject,
         archive: reject,
         cancel: reject,

@@ -43,6 +43,7 @@ type Daemon = Pick<
   | "cancelAgent"
   | "setAgentMode"
   | "setAgentModel"
+  | "setAgentFeature"
   | "updateAgent"
   | "clearAgentAttention"
 >;
@@ -50,6 +51,12 @@ export interface DaemonAdapter {
   cancelAgent(agentId: string): Promise<void>;
   setAgentMode(agentId: string, modeId: string): Promise<string | null>;
   setAgentModel(agentId: string, modelId: string): Promise<void>;
+  /** A toggle from the agent's `features`, such as Claude's `fast_mode`. */
+  setAgentFeature(
+    agentId: string,
+    featureId: string,
+    value: boolean,
+  ): Promise<void>;
   renameAgent(agentId: string, name: string): Promise<void>;
   clearAgentAttention(agentId: string): Promise<void>;
 }
@@ -62,6 +69,8 @@ export function createDaemonAdapter(daemon: Daemon): DaemonAdapter {
       return notice?.message ?? null;
     },
     setAgentModel: (id, modelId) => daemon.setAgentModel(id, modelId),
+    setAgentFeature: (id, featureId, value) =>
+      daemon.setAgentFeature(id, featureId, value),
     async renameAgent(id, name) {
       const trimmed = name.trim();
       if (!trimmed) throw new Error("Name can't be empty");

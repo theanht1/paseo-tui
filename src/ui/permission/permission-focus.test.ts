@@ -22,6 +22,7 @@ test("new permissions take focus, removal selects next then timeline, defer stay
     cancel: async () => {},
     setMode: async () => null,
     setModel: async () => {},
+    setFeature: async () => {},
     rename: async () => {},
     archive: async () => {},
   };

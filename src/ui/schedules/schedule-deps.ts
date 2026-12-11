@@ -1,23 +1,25 @@
 import type { PaseoAgent } from "@getpaseo/client";
-import type { SchedulePort } from "../../connection/ports.js";
 import type { CreateDeps } from "../command-center/create-agent.js";
-import type { ScheduleDeps } from "./schedule-commands.js";
+import type { ScheduleDeps, ScheduleHost } from "./schedule-commands.js";
 
+/** Every connected host's schedules; the first is the startup host. */
+export interface ScheduleHosts {
+  hosts(): readonly ScheduleHost[];
+}
 /** Schedules reuse the new-agent catalog and workspaces when the App has them. */
 export function scheduleDeps(
-  port: SchedulePort,
+  hosts: readonly ScheduleHost[],
   context: {
     notify(text: string): void;
     agents: readonly PaseoAgent[];
     focusedAgent: PaseoAgent | undefined;
     open(agent: PaseoAgent): void;
     createAgent: CreateDeps | undefined;
-    unavailable?: () => string | null;
   },
 ): ScheduleDeps {
   const { createAgent } = context;
   return {
-    port,
+    hosts,
     notify: context.notify,
     agents: context.agents,
     focusedAgent: context.focusedAgent,
@@ -25,6 +27,5 @@ export function scheduleDeps(
     workspaces: createAgent?.workspaces ?? [],
     ...(createAgent ? { configure: createAgent } : {}),
     now: Date.now,
-    ...(context.unavailable ? { unavailable: context.unavailable } : {}),
   };
 }

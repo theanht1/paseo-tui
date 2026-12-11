@@ -113,6 +113,8 @@ export interface AgentPort {
   ): Promise<void>;
   setMode(modeId: string): Promise<string | null>;
   setModel(modelId: string): Promise<void>;
+  /** Turns a toggle from the agent's `features` on or off. */
+  setFeature(featureId: string, value: boolean): Promise<void>;
   rename(name: string): Promise<void>;
   archive(): Promise<void>;
   cancel(): Promise<void>;
@@ -290,6 +292,7 @@ export function createAgentPort(
     cancel: () => daemon.cancelAgent(handle.id),
     setMode: (id) => daemon.setAgentMode(handle.id, id),
     setModel: (id) => daemon.setAgentModel(handle.id, id),
+    setFeature: (id, value) => daemon.setAgentFeature(handle.id, id, value),
     rename: (name) => daemon.renameAgent(handle.id, name),
     async archive() {
       await handle.archive();

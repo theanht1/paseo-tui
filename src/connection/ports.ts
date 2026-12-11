@@ -78,6 +78,7 @@ export interface NewAgentScheduleConfig {
   modeId?: string;
   thinkingOptionId?: string;
   title?: string | null;
+  featureValues?: Record<string, unknown>;
 }
 export type ScheduleTargetInput =
   | { type: "agent"; agentId: string }

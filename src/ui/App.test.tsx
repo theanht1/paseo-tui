@@ -801,6 +801,26 @@ it("pane header includes provider and model", async () => {
   expect(app.lastFrame()).toContain("codex/gpt-6");
 });
 
+it("pane header highlights the agent's toggles that are on", async () => {
+  const { app } = await setup([
+    agent("alpha", {
+      model: "opus",
+      features: [
+        { type: "toggle", id: "fast_mode", label: "Fast", value: true },
+        { type: "toggle", id: "ultracode", label: "Ultracode", value: true },
+        { type: "toggle", id: "plan_mode", label: "Plan", value: false },
+      ],
+    }),
+  ]);
+  app.stdin.write("\r");
+  await settle();
+  const header = app
+    .lastFrame()
+    ?.split("\n")
+    .find((line) => line.includes("codex/opus"));
+  expect(header).toContain("codex/opus · Fast · Ultracode · idle");
+});
+
 it("status bar shows the focused agent's context window", async () => {
   const withUsage = agent("alpha", {
     lastUsage: {

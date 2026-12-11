@@ -1,5 +1,5 @@
 import type { PaseoAgent } from "@getpaseo/client";
-import { expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import type {
   CreateScheduleInput,
   SchedulePort,
@@ -85,7 +85,7 @@ function deps(overrides: Partial<ScheduleDeps> = {}) {
   const opened: string[] = [];
   const alpha: PaseoAgent = agent(AGENT_ID, { title: "Alpha agent" });
   const value: ScheduleDeps = {
-    port,
+    hosts: [{ id: "local", label: "local", port, unavailable: () => null }],
     notify: (text) => notices.push(text),
     agents: [alpha],
     focusedAgent: alpha,
@@ -141,6 +141,7 @@ test("schedules list name, cadence, target, next run and paused state", async ()
   const { value } = deps();
   const rows = await choices(item(scheduleCommands(value), "Schedules…").run());
   expect(rows.map((row) => [row.title, row.subtitle])).toEqual([
+    ["Status: Active", "Show ended schedules"],
     ["New schedule…", "Prompt an agent on a cadence"],
     ["Nightly tests", "every 5m · → Alpha agent · next in 3m"],
     [
@@ -282,7 +283,12 @@ test("a new schedule can start a configured agent in a workspace", async () => {
         cron: "0 9 * * 1-5",
         target: {
           type: "new-agent",
-          config: { provider: "claude", cwd: "/repo/one", model: "opus" },
+          config: {
+            provider: "claude",
+            cwd: "/repo/one",
+            model: "opus",
+            featureValues: { fast_mode: false, ultracode: false },
+          },
         },
       },
     ],
@@ -290,15 +296,174 @@ test("a new schedule can start a configured agent in a workspace", async () => {
   expect(notices).toEqual(["Created schedule Nightly tests"]);
 });
 
+const finished: ScheduleSummary = {
+  ...nightly,
+  id: "s3",
+  name: "Release notes",
+  status: "completed",
+  createdAt: "2026-11-02T00:00:00Z",
+  nextRunAt: null,
+};
+const expired: ScheduleSummary = {
+  ...nightly,
+  id: "s4",
+  name: "Old digest",
+  createdAt: "2026-11-03T00:00:00Z",
+  expiresAt: "2026-11-04T11:00:00Z",
+};
+function titles(rows: readonly CommandItem[]) {
+  return rows.map((row) => row.title);
+}
+
+test("schedules switch between active and ended ones, newest first", async () => {
+  const { value, port } = deps();
+  port.list = async () => [nightly, paused, finished, expired];
+  const active = await choices(
+    item(scheduleCommands(value), "Schedules…").run(),
+  );
+  expect(titles(active)).toEqual([
+    "Status: Active",
+    "New schedule…",
+    "Nightly tests",
+    "Summarize open PRs",
+  ]);
+  const ended = await choices(item(active, "Status: Active").run());
+  expect(ended.map((row) => [row.title, row.subtitle])).toEqual([
+    ["Status: Ended", "Show active schedules"],
+    ["New schedule…", "Prompt an agent on a cadence"],
+    ["Old digest", "every 5m · → Alpha agent · next in 3m"],
+    ["Release notes", "completed · every 5m · → Alpha agent"],
+  ]);
+  expect(titles(await choices(item(ended, "Status: Ended").run()))).toContain(
+    "Nightly tests",
+  );
+});
+
+test("says so when no schedule matches the status", async () => {
+  const { value, port } = deps();
+  port.list = async () => [nightly];
+  const active = await choices(
+    item(scheduleCommands(value), "Schedules…").run(),
+  );
+  expect(titles(await choices(item(active, "Status: Active").run()))).toEqual([
+    "Status: Ended",
+    "New schedule…",
+    "No ended schedules",
+  ]);
+});
+
+describe("several hosts", () => {
+  function twoHosts() {
+    const setup = deps();
+    const remote = new FakeSchedules();
+    remote.list = async () => [
+      {
+        ...nightly,
+        id: "r1",
+        name: "Remote sweep",
+        createdAt: "2026-11-03T00:00:00Z",
+      },
+    ];
+    const value: ScheduleDeps = {
+      ...setup.value,
+      hosts: [
+        ...setup.value.hosts,
+        { id: "build", label: "build", port: remote, unavailable: () => null },
+      ],
+    };
+    return { value, local: setup.port, remote };
+  }
+  it("lists every host's schedules with their host until one is chosen", async () => {
+    const { value } = twoHosts();
+    const all = await choices(
+      item(scheduleCommands(value), "Schedules…").run(),
+    );
+    expect(all.map((row) => [row.title, row.subtitle])).toEqual([
+      ["Status: Active", "Show ended schedules"],
+      ["Host: All hosts", "Choose a host"],
+      ["New schedule…", "Prompt an agent on a cadence"],
+      ["Remote sweep", "build · every 5m · → Alpha agent · next in 3m"],
+      ["Nightly tests", "local · every 5m · → Alpha agent · next in 3m"],
+      [
+        "Summarize open PRs",
+        "local · paused · cron 0 9 * * 1-5 · → new claude agent in /repo/one",
+      ],
+    ]);
+    const hosts = await choices(item(all, "Host: All hosts").run());
+    expect(hosts.map((row) => [row.title, row.subtitle])).toEqual([
+      ["All hosts", "current"],
+      ["local", undefined],
+      ["build", undefined],
+    ]);
+    const build = await choices(item(hosts, "build").run());
+    expect(build.map((row) => [row.title, row.subtitle])).toEqual([
+      ["Status: Active", "Show ended schedules"],
+      ["Host: build", "Choose a host"],
+      ["New schedule…", "Prompt an agent on a cadence"],
+      ["Remote sweep", "every 5m · → Alpha agent · next in 3m"],
+    ]);
+    const ended = await choices(item(build, "Status: Active").run());
+    expect(titles(ended)).toContain("Host: build");
+  });
+  it("sends a schedule's actions to its own host", async () => {
+    const { value, local, remote } = twoHosts();
+    const all = await choices(
+      item(scheduleCommands(value), "Schedules…").run(),
+    );
+    const step = item(
+      await choices(item(all, "Remote sweep").run()),
+      "Run now…",
+    ).run();
+    if (step?.kind === "confirm") step.confirm();
+    await flush();
+    expect(remote.calls.at(-1)).toEqual(["runOnce", "r1"]);
+    expect(local.calls).toEqual([["list"]]);
+  });
+  it("shows an offline host without asking it, and the rest as usual", async () => {
+    const { value, remote } = twoHosts();
+    remote.list = async () => {
+      throw Error("Transport not connected");
+    };
+    const offline: ScheduleDeps = {
+      ...value,
+      hosts: value.hosts.map((host) =>
+        host.id === "build"
+          ? { ...host, unavailable: () => "build is offline, reconnecting…" }
+          : host,
+      ),
+    };
+    const rows = await choices(
+      item(scheduleCommands(offline), "Schedules…").run(),
+    );
+    expect(titles(rows)).toEqual([
+      "Status: Active",
+      "Host: All hosts",
+      "New schedule…",
+      "build is offline, reconnecting…",
+      "Nightly tests",
+      "Summarize open PRs",
+    ]);
+  });
+});
+
 test("shows schedules as unavailable without asking an offline daemon", async () => {
   const { value, port } = deps({
-    unavailable: () => "Unavailable · local is offline, reconnecting…",
+    hosts: [
+      {
+        id: "local",
+        label: "local",
+        port: new FakeSchedules(),
+        unavailable: () => "Unavailable · local is offline, reconnecting…",
+      },
+    ],
   });
   port.list = async () => {
     throw Error("Transport not connected");
   };
   const step = item(scheduleCommands(value), "Schedules…").run();
   expect((await choices(step)).map((entry) => entry.title)).toEqual([
+    "Status: Active",
+    "New schedule…",
     "Unavailable · local is offline, reconnecting…",
   ]);
 });

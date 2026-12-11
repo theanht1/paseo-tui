@@ -123,6 +123,7 @@ export function timelineStore(
     stop: async () => {},
     setMode: async () => {},
     setModel: async () => {},
+    setFeature: async () => {},
     rename: async () => {},
     archive: async () => {},
     search: null,

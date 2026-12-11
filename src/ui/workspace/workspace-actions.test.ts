@@ -93,6 +93,7 @@ it("creates a project worktree with the requested initial agent and creates tabs
     },
   });
   expect(calls[0]).not.toHaveProperty("source.branchName");
+  expect(calls[0]).not.toHaveProperty("agent.config.featureValues");
   await actions.createWorkspace(project, input, {
     kind: "worktree",
     baseBranch: "main",
@@ -113,6 +114,15 @@ it("creates a project worktree with the requested initial agent and creates tabs
         provider: "codex/best",
         modeId: "ask",
         thinkingOptionId: "high",
+      },
+    },
+  });
+  await actions.createAgent(workspace, { ...input, provider: "claude" });
+  expect(calls.pop()).toMatchObject({
+    options: {
+      config: {
+        provider: "claude/best",
+        featureValues: { fast_mode: false, ultracode: false },
       },
     },
   });

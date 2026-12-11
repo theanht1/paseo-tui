@@ -43,6 +43,12 @@ class FakeAgent implements AgentPort {
   async setModel(id: string) {
     this.models.push(id);
   }
+  features: [string, boolean][] = [];
+  featureError: Error | null = null;
+  async setFeature(id: string, value: boolean) {
+    this.features.push([id, value]);
+    if (this.featureError) throw this.featureError;
+  }
   async rename(name: string) {
     this.names.push(name);
   }
@@ -517,6 +523,21 @@ it("forwards model, rename and archive actions", async () => {
   expect(port.models).toEqual(["model"]);
   expect(port.names).toEqual(["Name"]);
   expect(port.archives).toBe(1);
+});
+
+it("sets agent features and reports a rejected one", async () => {
+  const port = new FakeAgent();
+  const store = createTimelineStore(port);
+  await store.open();
+  await store.setFeature("fast_mode", true);
+  expect(store.getSnapshot().lastActionError).toBeNull();
+  port.featureError = new Error("Fast mode needs Opus");
+  await store.setFeature("ultracode", false);
+  expect(store.getSnapshot().lastActionError).toBe("Fast mode needs Opus");
+  expect(port.features).toEqual([
+    ["fast_mode", true],
+    ["ultracode", false],
+  ]);
 });
 
 describe("stopping a turn", () => {

@@ -89,6 +89,7 @@ it("an archived agent keeps only commands that leave it unchanged", () => {
     "set-model",
     "set-thinking",
     "rewind",
+    "feature:fast_mode",
     "fork",
     "rename",
     "open-chat-file",

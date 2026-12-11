@@ -25,6 +25,7 @@ import {
 import { type UsageSource, usageCommands } from "../usage/usage-commands.js";
 import type { ExternalStore } from "../use-store.js";
 import type { WorkspaceRow } from "../workspace/workspaces.js";
+import { featureCommands } from "./agent-features.js";
 import { historyCommands } from "./agent-history.js";
 import { type CreateDeps, createAgentStep } from "./create-agent.js";
 import { type LabelCommandContext, labelCommands } from "./label-commands.js";
@@ -510,6 +511,7 @@ function agentCommands(context: BuiltinContext): CommandItem[] {
         }),
       });
     items.push(
+      ...featureCommands(agent, store),
       ...historyCommands({
         agent,
         store,

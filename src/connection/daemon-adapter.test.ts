@@ -15,6 +15,7 @@ type Daemon = Pick<
   | "cancelAgent"
   | "setAgentMode"
   | "setAgentModel"
+  | "setAgentFeature"
   | "updateAgent"
   | "clearAgentAttention"
 >;
@@ -30,6 +31,9 @@ class FakeDaemon implements Daemon {
   }
   async setAgentModel(id: string, model: string | null) {
     this.calls.push(["model", id, model]);
+  }
+  async setAgentFeature(id: string, feature: string, value: unknown) {
+    this.calls.push(["feature", id, feature, value]);
   }
   async updateAgent(id: string, updates: { name?: string }) {
     this.calls.push(["rename", id, updates]);
@@ -63,6 +67,7 @@ test("forwards ids, trims names and rejects empty names before RPC", async () =>
   const adapter = createDaemonAdapter(fake);
   await adapter.cancelAgent("a");
   await adapter.setAgentModel("b", "model");
+  await adapter.setAgentFeature("f", "fast_mode", true);
   await adapter.renameAgent("c", "  New name  ");
   await adapter.clearAgentAttention("e");
   await expect(adapter.renameAgent("d", " \t ")).rejects.toThrow(
@@ -71,6 +76,7 @@ test("forwards ids, trims names and rejects empty names before RPC", async () =>
   expect(fake.calls).toEqual([
     ["cancel", "a"],
     ["model", "b", "model"],
+    ["feature", "f", "fast_mode", true],
     ["rename", "c", { name: "New name" }],
     ["attention", "e"],
   ]);

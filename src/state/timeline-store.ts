@@ -434,6 +434,9 @@ export function createTimelineStore(port: AgentPort) {
   async function setModel(modelId: string) {
     await action(() => port.setModel(modelId));
   }
+  async function setFeature(featureId: string, value: boolean) {
+    await action(() => port.setFeature(featureId, value));
+  }
   async function rename(name: string) {
     await action(() => port.rename(name));
   }
@@ -577,6 +580,7 @@ export function createTimelineStore(port: AgentPort) {
     stop,
     setMode,
     setModel,
+    setFeature,
     rename,
     archive,
     /** Pages older history in (copy mode reaching the top); null without a history port. */

@@ -312,7 +312,7 @@ async function main() {
                 fileEditor={config.fileEditor ?? DEFAULT_FILE_EDITOR}
                 usage={merged.startup.usage}
                 usageConfig={config.usage}
-                schedules={merged.startup.schedules}
+                schedules={merged.schedules}
                 history={merged.history ?? undefined}
                 positionHints={positionHints}
                 notify={

@@ -6,6 +6,7 @@ import type {
   ScheduleTargetInput,
 } from "../../connection/ports.js";
 import { agentName, shortPath } from "../agent/agent-display.js";
+import { newAgentFeatureValues } from "../agent/new-agent-features.js";
 import {
   agentConfigurationFlow,
   type ConfigurationDeps,
@@ -18,8 +19,17 @@ import type {
 import { relativeDuration } from "../usage/usage-meters.js";
 import { cadenceLabel, parseCadence } from "./cadence.js";
 
-export interface ScheduleDeps {
+/** One host's schedules. */
+export interface ScheduleHost {
+  id: string;
+  label: string;
   port: SchedulePort;
+  /** Why the host's schedules can't be read now (it is offline); null when they can. */
+  unavailable(): string | null;
+}
+export interface ScheduleDeps {
+  /** Hosts the Schedules view lists; new schedules go to the first (the startup host). */
+  hosts: readonly ScheduleHost[];
   /** Shows a short status-bar notice; failures start with `!`. */
   notify(text: string): void;
   /** Known agents, for target names and opening a run's agent. */
@@ -31,8 +41,25 @@ export interface ScheduleDeps {
   /** Provider/model/mode catalog; without it only existing agents can be targeted. */
   configure?: ConfigurationDeps;
   now(): number;
-  /** Why schedules can't be read now (their daemon is offline); null when they can. */
-  unavailable?: () => string | null;
+}
+/** The desktop app's Schedules filter: Active runs or can resume, Ended never runs again. */
+type ScheduleBucket = "active" | "ended";
+interface ScheduleView {
+  bucket: ScheduleBucket;
+  /** The chosen host; null lists every host. */
+  hostId: string | null;
+}
+const BUCKET_LABELS: Record<ScheduleBucket, string> = {
+  active: "Active",
+  ended: "Ended",
+};
+function scheduleBucket(
+  schedule: ScheduleSummary,
+  now: number,
+): ScheduleBucket {
+  if (schedule.status === "completed") return "ended";
+  const expires = schedule.expiresAt ? Date.parse(schedule.expiresAt) : NaN;
+  return expires <= now ? "ended" : "active";
 }
 
 const GROUP: CommandGroup = "Schedules";
@@ -98,37 +125,134 @@ function newScheduleItem(deps: ScheduleDeps, id: string): CommandItem {
   };
 }
 
-function schedulesStep(deps: ScheduleDeps): CommandStep {
+function schedulesStep(
+  deps: ScheduleDeps,
+  view: ScheduleView = { bucket: "active", hostId: null },
+): CommandStep {
   return {
     kind: "choice",
     title: "Schedules",
-    items: async () => {
-      const reason = deps.unavailable?.();
-      return reason
-        ? [
-            {
-              id: "schedules:unavailable",
-              group: GROUP,
-              title: reason,
-              run: () => schedulesStep(deps),
-            },
-          ]
-        : listed(deps);
-    },
+    items: () => listed(deps, view),
   };
 }
-async function listed(deps: ScheduleDeps): Promise<CommandItem[]> {
-  return [
-    newScheduleItem(deps, "schedules:new"),
-    ...(await deps.port.list()).map(
-      (schedule): CommandItem => ({
-        id: `schedule:${schedule.id}`,
+function statusItem(deps: ScheduleDeps, view: ScheduleView): CommandItem {
+  const other = view.bucket === "active" ? "ended" : "active";
+  return {
+    id: "schedules:status",
+    group: GROUP,
+    title: `Status: ${BUCKET_LABELS[view.bucket]}`,
+    subtitle: `Show ${other} schedules`,
+    keywords: ["filter", "active", "ended"],
+    run: () => schedulesStep(deps, { ...view, bucket: other }),
+  };
+}
+function hostItem(
+  deps: ScheduleDeps,
+  view: ScheduleView,
+  chosen: ScheduleHost | undefined,
+): CommandItem {
+  const options = [
+    { id: null, label: "All hosts" },
+    ...deps.hosts.map((host) => ({ id: host.id, label: host.label })),
+  ];
+  return {
+    id: "schedules:host",
+    group: GROUP,
+    title: `Host: ${chosen?.label ?? "All hosts"}`,
+    subtitle: "Choose a host",
+    keywords: ["filter", "host", "server"],
+    run: () => ({
+      kind: "choice",
+      title: "Host",
+      items: () =>
+        options.map((option) => ({
+          id: `schedules:host:${option.id ?? "all"}`,
+          group: GROUP,
+          title: option.label,
+          ...(option.id === (chosen?.id ?? null)
+            ? { subtitle: "current" }
+            : {}),
+          run: () => schedulesStep(deps, { ...view, hostId: option.id }),
+        })),
+    }),
+  };
+}
+async function listed(
+  deps: ScheduleDeps,
+  view: ScheduleView,
+): Promise<CommandItem[]> {
+  const several = deps.hosts.length > 1;
+  const chosen = deps.hosts.find((host) => host.id === view.hostId);
+  const shown = chosen ? [chosen] : deps.hosts;
+  const now = deps.now();
+  const results = await Promise.all(
+    shown.map(async (host) => {
+      const reason = host.unavailable();
+      if (reason) return { host, reason, schedules: [] };
+      try {
+        return { host, reason: null, schedules: await host.port.list() };
+      } catch (error) {
+        if (!several) throw error;
+        return {
+          host,
+          reason: `${host.label}: ${message(error)}`,
+          schedules: [],
+        };
+      }
+    }),
+  );
+  const rows = results
+    .flatMap(({ host, schedules }) =>
+      schedules
+        .filter((schedule) => scheduleBucket(schedule, now) === view.bucket)
+        .map((schedule) => ({ host, schedule })),
+    )
+    .sort(
+      (a, b) =>
+        Date.parse(b.schedule.createdAt) - Date.parse(a.schedule.createdAt),
+    )
+    .map(
+      ({ host, schedule }): CommandItem => ({
+        id: `schedule:${host.id}:${schedule.id}`,
         group: GROUP,
         title: scheduleTitle(schedule),
-        subtitle: summaryLine(schedule, deps),
-        run: () => actionsStep(schedule, deps),
+        subtitle: [
+          several && !chosen ? host.label : null,
+          summaryLine(schedule, deps),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        run: () => actionsStep(schedule, host.port, deps),
       }),
-    ),
+    );
+  const unavailable = results.flatMap(({ host, reason }) =>
+    reason
+      ? [
+          {
+            id: `schedules:unavailable:${host.id}`,
+            group: GROUP,
+            title: reason,
+            run: () => schedulesStep(deps, view),
+          },
+        ]
+      : [],
+  );
+  return [
+    statusItem(deps, view),
+    ...(several ? [hostItem(deps, view, chosen)] : []),
+    newScheduleItem(deps, "schedules:new"),
+    ...unavailable,
+    ...rows,
+    ...(rows.length || unavailable.length
+      ? []
+      : [
+          {
+            id: "schedules:empty",
+            group: GROUP,
+            title: `No ${view.bucket} schedules`,
+            run: () => schedulesStep(deps, view),
+          },
+        ]),
   ];
 }
 
@@ -157,22 +281,22 @@ function confirmItem(
 }
 function actionsStep(
   schedule: ScheduleSummary,
+  port: SchedulePort,
   deps: ScheduleDeps,
 ): CommandStep {
   const name = scheduleTitle(schedule);
-  const { port } = deps;
   const items: CommandItem[] = [
     {
       id: "schedule:inspect",
       group: GROUP,
       title: "Inspect",
-      run: () => inspectStep(schedule.id, deps),
+      run: () => inspectStep(schedule.id, port, deps),
     },
     {
       id: "schedule:logs",
       group: GROUP,
       title: "Recent runs",
-      run: () => runsStep(schedule.id, deps),
+      run: () => runsStep(schedule.id, port, deps),
     },
   ];
   if (schedule.status === "active")
@@ -221,9 +345,13 @@ function infoStep(
   };
   return step;
 }
-function inspectStep(id: string, deps: ScheduleDeps): CommandStep {
+function inspectStep(
+  id: string,
+  port: SchedulePort,
+  deps: ScheduleDeps,
+): CommandStep {
   return infoStep("Inspect", async () => {
-    const schedule = await deps.port.inspect(id);
+    const schedule = await port.inspect(id);
     const now = deps.now();
     return [
       `Prompt: ${oneLine(schedule.prompt)}`,
@@ -248,10 +376,14 @@ function runTitle(run: ScheduleRun, now: number): string {
       : "";
   return `${run.status} · ${when(run.startedAt, now)}${took}`;
 }
-function runsStep(id: string, deps: ScheduleDeps): CommandStep {
+function runsStep(
+  id: string,
+  port: SchedulePort,
+  deps: ScheduleDeps,
+): CommandStep {
   return infoStep("Recent runs", async () => {
     const now = deps.now();
-    return (await deps.port.logs(id))
+    return (await port.logs(id))
       .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))
       .map((run) => {
         const target = deps.agents.find((agent) => agent.id === run.agentId);
@@ -329,6 +461,7 @@ function targetStep(deps: ScheduleDeps, cron: string): CommandStep {
                         ? { thinkingOptionId: input.thinkingOptionId }
                         : {}),
                       ...(input.title ? { title: input.title } : {}),
+                      ...newAgentFeatureValues(input.provider),
                     },
                   };
                   return input.prompt
@@ -374,7 +507,12 @@ function nameStep(
         kind: "confirm",
         title: `Create schedule ${name ? `${name} · ` : ""}${cron} → ${targetLabel(target, deps.agents)}: “${oneLine(prompt)}”?`,
         confirm() {
-          deps.port.create({ name, prompt, cron, target }).then(
+          const startup = deps.hosts[0];
+          if (!startup) {
+            deps.notify("! No host is connected");
+            return;
+          }
+          startup.port.create({ name, prompt, cron, target }).then(
             (created) =>
               deps.notify(`Created schedule ${scheduleTitle(created)}`),
             (error: unknown) => deps.notify(`! ${message(error)}`),
