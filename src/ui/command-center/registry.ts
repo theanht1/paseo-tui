@@ -16,6 +16,9 @@ export type CommandGroup =
   | "Agents"
   | "Agent"
   | "Workspaces"
+  | "Editors"
+  | "Running"
+  | "Shells"
   | "Schedules"
   | "Usage"
   | "Actions"
@@ -65,6 +68,9 @@ const GROUPS: readonly CommandGroup[] = [
   "Agents",
   "Agent",
   "Workspaces",
+  "Editors",
+  "Running",
+  "Shells",
   "Schedules",
   "Usage",
   "Actions",

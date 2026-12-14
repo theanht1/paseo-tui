@@ -940,7 +940,7 @@ export function createScheduleAdapter(daemon: ScheduleDaemon): SchedulePort {
 
 export type TerminalListDaemon = Pick<HostClient, "listTerminals">;
 /**
- * The raw listing keeps each terminal's optional `activity` (the SDK's terminal list strips it).
+ * The raw listing keeps each terminal's optional `title` and `activity` (the SDK's terminal list strips them).
  * Requires `workspaceTerminals`, which `requireWorkspaceCapabilities` checks at connect.
  */
 export function createTerminalListAdapter(
@@ -958,6 +958,7 @@ export function createTerminalListAdapter(
                   workspaceId: terminal.workspaceId,
                   cwd: terminal.cwd,
                   name: terminal.name,
+                  title: terminal.title ?? null,
                   activity: terminal.activity ?? null,
                 },
               ]

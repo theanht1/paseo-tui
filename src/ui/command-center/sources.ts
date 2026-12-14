@@ -22,6 +22,10 @@ import {
   type ScheduleDeps,
   scheduleCommands,
 } from "../schedules/schedule-commands.js";
+import {
+  type OpenTerminalsContext,
+  openTerminalsCommand,
+} from "../terminal/open-terminals.js";
 import { type UsageSource, usageCommands } from "../usage/usage-commands.js";
 import type { ExternalStore } from "../use-store.js";
 import type { WorkspaceRow } from "../workspace/workspaces.js";
@@ -80,6 +84,8 @@ export interface BuiltinContext {
   labels?: LabelCommandContext;
   /** Workspace, project and host management (each opens its own dialog). */
   manage?: ManageCommands;
+  /** Open terminals and editors of every workspace (Open terminals…). */
+  openTerminals?: OpenTerminalsContext;
   /** Past sessions (History…); absent when no host serves history. */
   history?: SessionHistoryContext;
   /** Unarchives the focused agent; offered while it is archived. */
@@ -306,6 +312,8 @@ export function builtinSource(context: BuiltinContext): CommandSource {
           run: () => createAgentStep(createAgent),
         });
       if (context.history) items.push(sessionHistoryCommand(context.history));
+      if (context.openTerminals)
+        items.push(openTerminalsCommand(context.openTerminals));
       items.push(...agentCommands(context), ...fileCommands(context));
       if (context.paths) items.push(...pathCommands(context.paths));
       if (context.manage) items.push(...manageCommands(context.manage));

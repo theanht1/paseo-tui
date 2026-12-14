@@ -27,8 +27,9 @@ export interface DirectoryApi {
     list(): Promise<{ entries: readonly DirectoryTerminal[] }>;
   };
 }
-/** A workspace terminal; `activity` is present when the listing carries it. */
+/** A workspace terminal; `title` and `activity` are present when the listing carries them. */
 export type DirectoryTerminal = PaseoTerminal & {
+  title?: string | null;
   activity?: TerminalActivity | null;
 };
 export interface DirectorySnapshot {

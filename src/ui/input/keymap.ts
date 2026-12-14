@@ -70,6 +70,8 @@ export type Action =
         | "review.send"
         | "workspace.editor"
         | "history.open"
+        /** Lists the open terminals and editors of every workspace. */
+        | "terminals.open"
         | "agent.unarchive"
         | "agent.clear"
         /** Opens the Jump to prompt list for the focused agent. */
@@ -283,7 +285,7 @@ export function dispatch(
   const candidate =
     mode.kind === "normal" &&
     mode.pending === "g" &&
-    (key === "g" || key === "d" || key === "s" || key === "e")
+    ["g", "d", "s", "e", "o"].includes(key)
       ? `g ${key}`
       : key;
   const binding = bindings.find(
@@ -334,7 +336,8 @@ export function paletteReturnMode(mode: Mode): Mode {
     return mode.returnTo === "insert"
       ? { kind: "insert" }
       : { kind: "normal", pending: "" };
-  if (mode.kind === "copy") return { kind: "normal", pending: "" };
+  if (mode.kind === "copy" || mode.kind === "normal")
+    return { kind: "normal", pending: "" };
   return mode;
 }
 export function interrupt(mode: Mode): { mode: Mode; action: Action | null } {
@@ -363,7 +366,7 @@ export function interrupt(mode: Mode): { mode: Mode; action: Action | null } {
  * Actions that are keystrokes within another surface (the palette itself, copy and hint
  * keys, search typing), single-step moves the Command Center's own list replaces, or
  * ones it already lists as its own items (History…, Unarchive, Clear session, Jump to prompt…,
- * Send Hunk review, the message queue's items).
+ * Send Hunk review, Open terminals…, the message queue's items).
  */
 const KEYSTROKE_ONLY: ReadonlySet<Action["type"]> = new Set([
   "normal",
@@ -380,6 +383,7 @@ const KEYSTROKE_ONLY: ReadonlySet<Action["type"]> = new Set([
   "search.cancel",
   "prefix.literal",
   "history.open",
+  "terminals.open",
   "agent.unarchive",
   "agent.clear",
   "workspace.toggleRead",

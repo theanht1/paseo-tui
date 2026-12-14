@@ -101,12 +101,14 @@ export interface SchedulePort {
   remove(id: string): Promise<void>;
   create(input: CreateScheduleInput): Promise<ScheduleSummary>;
 }
-/** A workspace terminal plus its daemon-reported activity (null while unknown). */
+/** A workspace terminal plus its daemon-reported title and activity (null while unknown). */
 export interface TerminalEntry {
   id: string;
   workspaceId: string;
   cwd: string;
   name: string;
+  /** What it runs (`nvim -- plan.md`), the shell's prompt title, or the name a user gave it. */
+  title: string | null;
   activity: TerminalActivity | null;
 }
 export interface TerminalListPort {

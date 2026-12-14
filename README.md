@@ -170,6 +170,7 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | Normal                     | `g d`                                      | Open changes in the diff tool (a tab)              |
 | Normal                     | `g s`                                      | Send the Hunk review to the workspace's agent      |
 | Normal                     | `g e`                                      | Open workspace in editor                           |
+| Normal                     | `g o`                                      | Open terminals and editors in all workspaces       |
 | Normal                     | `H`                                        | Session history                                    |
 | Normal pane                | `t`                                        | Jump to a prompt in this session                   |
 | Normal pane                | `F`                                        | Open a file (preview or editor) or link by hint    |
@@ -232,6 +233,12 @@ While the agent works, `Enter` adds the message to a queue shown above the promp
 `F` labels the file paths and `http(s)` links on screen. Markdown files and PNG, JPEG, WebP and GIF images open in the file preview. Other text files open in a `fileEditor` tab (default vim) on the daemon host. HTML, SVG, other images, video, audio, PDFs, office documents and fonts open with the OS opener of the machine running the TUI. For an agent on a remote host, the file is fetched first (up to 64 MB) into a private temp copy that is deleted on exit. Remote HTML is fetched as a single file; neighboring CSS, scripts and images are not fetched. A link opens in the default browser of the machine running the TUI (`open`, `xdg-open` or `rundll32`, started without a shell), so a `localhost` link from an agent on a remote host refers to this machine. Clicking a link and `g f` in copy mode do the same.
 
 `g d` (or **Open changes** in the Command Center) runs the diff tool in a terminal tab in the selected workspace's directory, or focuses its tab if one is already open there. Quitting the tool closes the tab and returns to the tab you came from. Pick another tool with the `diffTool` setting, `PASEO_TUI_DIFF_TOOL` or `--diff-tool "tig status"`; the command runs through `sh -c` on the daemon host.
+
+### Open terminals and editors
+
+`g o` (or **Open terminals…** in the Command Center, which also shows the counts) lists the terminals open in every workspace, on every connected host: **Editors** first, then **Running** commands, then idle **Shells**. Type to filter (`nvim`, a file, a workspace, a project) and press `Enter` to go to that workspace with the terminal's tab focused, in normal mode, so `Z Q` closes it. Use it to find editors left open, whose language servers keep using memory.
+
+What a terminal runs is read from its title, so an editor started inside a shell is recognised only if the shell sets the title (zsh under Paseo does). Renaming a terminal replaces its title, which can move an editor to **Running**. The `editor` and `fileEditor` commands count as editors besides the common ones (vim, nvim, emacs, nano, micro, helix, kakoune).
 
 ### Review with Hunk
 

@@ -368,6 +368,11 @@ test("the palette returns to the mode it was opened from", () => {
     kind: "normal",
     pending: "",
   });
+  // Opened by a chord (`g o`): its first key is not left pending.
+  expect(paletteReturnMode({ kind: "normal", pending: "g" })).toEqual({
+    kind: "normal",
+    pending: "",
+  });
   expect(paletteReturnMode({ kind: "copy" })).toEqual({
     kind: "normal",
     pending: "",
@@ -453,6 +458,7 @@ test("the Command Center lists every shortcut action that does something from it
     "list.move",
     "scroll.lines",
     "history.open",
+    "terminals.open",
     "agent.unarchive",
   ] as const)
     expect(types).not.toContain(type);
@@ -493,6 +499,13 @@ test("jumps to a workspace by position with Cmd-digit (or Alt-digit) on macOS an
     expect(dispatch(mode, "pane", alt2, undefined, other).action).toEqual(jump);
     expect(dispatch(mode, "pane", cmd2, undefined, other).action).toBeNull();
   }
+});
+test("g o lists open terminals anywhere in normal mode", () => {
+  const g = { kind: "normal", pending: "g" } as const;
+  for (const context of ["sidebar", "others", "pane"] as const)
+    expect(dispatch(g, context, key("o")).action).toEqual({
+      type: "terminals.open",
+    });
 });
 test("H opens session history anywhere in normal mode; u unarchives only in a pane", () => {
   const shiftH = { ...key("h"), shift: true };

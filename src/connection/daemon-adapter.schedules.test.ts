@@ -166,7 +166,7 @@ test("creating a schedule sends a cron cadence and omits an empty name", async (
   ]);
 });
 
-test("terminal listings keep activity and drop unowned terminals", async () => {
+test("terminal listings keep title and activity and drop unowned terminals", async () => {
   const daemon: TerminalListDaemon = {
     async listTerminals() {
       return {
@@ -177,6 +177,7 @@ test("terminal listings keep activity and drop unowned terminals", async () => {
             name: "Shell",
             cwd: "/repo",
             workspaceId: "w1",
+            title: "nvim -- plan.md",
             activity: { state: "working", changedAt: 5 },
           },
           { id: "t2", name: "Plain", cwd: "/repo", workspaceId: "w1" },
@@ -192,6 +193,7 @@ test("terminal listings keep activity and drop unowned terminals", async () => {
         name: "Shell",
         cwd: "/repo",
         workspaceId: "w1",
+        title: "nvim -- plan.md",
         activity: { state: "working", changedAt: 5 },
       },
       {
@@ -199,6 +201,7 @@ test("terminal listings keep activity and drop unowned terminals", async () => {
         name: "Plain",
         cwd: "/repo",
         workspaceId: "w1",
+        title: null,
         activity: null,
       },
     ],

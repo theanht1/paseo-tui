@@ -621,6 +621,12 @@ export const BINDINGS: readonly Binding[] = [
     description: "Open workspace in editor",
   },
   {
+    keys: "g o",
+    modes: ["normal"],
+    action: { type: "terminals.open" },
+    description: "Open terminals and editors in all workspaces",
+  },
+  {
     keys: "F",
     modes: ["normal"],
     context: "pane",

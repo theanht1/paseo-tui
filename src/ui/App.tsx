@@ -1,11 +1,23 @@
 import { homedir } from "node:os";
-import type { ConnectionState, PaseoAgent, PaseoApi } from "@getpaseo/client";
+import type {
+  ConnectionState,
+  PaseoAgent,
+  PaseoApi,
+  PaseoTerminal,
+} from "@getpaseo/client";
 import {
   useKeyboard,
   useRenderer,
   useTerminalDimensions,
 } from "@opentui/react";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   AgentFilesPort,
   CompletionPort,
@@ -233,6 +245,10 @@ import {
 } from "./subagents/subagent-popup.js";
 import { createSubagentTimelines } from "./subagents/subagent-timelines.js";
 import { providerHeader } from "./subagents/subagents.js";
+import {
+  type OpenTerminalsContext,
+  openTerminalsStep,
+} from "./terminal/open-terminals.js";
 import { TerminalPane } from "./terminal/TerminalPane.js";
 import {
   createTerminalAttention,
@@ -574,14 +590,17 @@ export function App({
       edit.resolve(edit.original);
     }
   }, [paneEditors, groups, terminals, management]);
-  const visibleTerminals = useMemo(() => {
-    // A prompt editor belongs to its pane: it is never a tab.
-    const editors = new Set(paneEditors.values());
-    return directoryState.terminals.filter(
-      (terminal) =>
-        !closedTabs.has(`terminal:${terminal.id}`) && !editors.has(terminal.id),
-    );
-  }, [directoryState.terminals, closedTabs, paneEditors]);
+  const isTerminalTab = useCallback(
+    (terminal: PaseoTerminal) =>
+      !closedTabs.has(`terminal:${terminal.id}`) &&
+      // A prompt editor belongs to its pane: it is never a tab.
+      ![...paneEditors.values()].includes(terminal.id),
+    [closedTabs, paneEditors],
+  );
+  const visibleTerminals = useMemo(
+    () => directoryState.terminals.filter(isTerminalTab),
+    [directoryState.terminals, isTerminalTab],
+  );
   const [layout, setLayout] = useState(initialLayout);
   /** Each workspace's main view; while one is on, `layout` holds its two panes. */
   const [mainViews, setMainViews] = useState<ReadonlyMap<string, MainView>>(
@@ -1983,6 +2002,18 @@ export function App({
         returnMode.current = paletteReturnMode(mode);
         setMode({ kind: "palette" });
         break;
+      case "terminals.open":
+        if (mode.kind === "palette") break;
+        if (!visibleTerminals.length) {
+          setNotice({ text: "No open terminals" });
+          break;
+        }
+        manager.close();
+        setHelp(false);
+        setPaletteStep(openTerminalsStep(openTerminalsContext()));
+        returnMode.current = paletteReturnMode(mode);
+        setMode({ kind: "palette" });
+        break;
       case "agent.unarchive":
         if (focusedArchived) unarchive(focusedArchived);
         break;
@@ -2344,6 +2375,42 @@ export function App({
       report: (text) => setNotice({ text }),
     };
   }
+  /** The open list outlives this render, so it reads the directory and opens through refs. */
+  const terminalTabs = useRef({ isTerminalTab, openTab });
+  terminalTabs.current = { isTerminalTab, openTab };
+  function openTerminalsContext(): OpenTerminalsContext {
+    return {
+      terminals: () =>
+        directory
+          .getSnapshot()
+          .terminals.filter(terminalTabs.current.isTerminalTab),
+      workspace(id) {
+        const { workspaces, projects, hosts } = directory.getSnapshot();
+        const row = workspaces.find((workspace) => workspace.id === id);
+        if (!row) return null;
+        const project = projects.find(
+          ({ projectId }) => projectId === row.projectId,
+        );
+        const host = hosts?.labels.get(id);
+        return {
+          name: row.title || row.name,
+          place: [
+            ...(project
+              ? [project.projectCustomName || project.projectDisplayName]
+              : []),
+            ...(host ? [host] : []),
+          ],
+        };
+      },
+      editors: [editor, fileEditor],
+      subscribe: directory.subscribe,
+      open(tab) {
+        // Closing the Command Center restores this mode: keys reach the app, not the terminal.
+        returnMode.current = { kind: "normal", pending: "" };
+        terminalTabs.current.openTab(tab);
+      },
+    };
+  }
   function manageCommands(): ManageCommands {
     return {
       workspace:
@@ -2531,6 +2598,7 @@ export function App({
         toggle: togglePin,
       },
       history: history && historyContext(history),
+      openTerminals: openTerminalsContext(),
       clear: clearStep,
       clearedUsage: focusedClearedUsage,
       unarchive() {
