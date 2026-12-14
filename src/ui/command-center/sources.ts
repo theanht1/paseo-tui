@@ -90,6 +90,8 @@ export interface BuiltinContext {
   clearedUsage?: ClearedUsage;
   /** Scrolls the focused pane to a prompt (Jump to prompt…). */
   goto?(epoch: string, seq: number): void;
+  /** Sends the Hunk review, or asks which agent gets it; absent when the diff tool isn't Hunk. */
+  sendReview?(): CommandStep | undefined;
   /** Asks the hosts to rediscover their providers (Refresh providers). */
   refreshProviders?(): void;
 }
@@ -330,6 +332,15 @@ export function builtinSource(context: BuiltinContext): CommandSource {
           run(): undefined {
             context.act(entry.action);
           },
+        });
+      if (context.sendReview)
+        items.push({
+          id: "send-review",
+          group: "Actions",
+          title: "Send Hunk review to agent",
+          action: { type: "review.send" },
+          keywords: ["diff", "comments", "submit"],
+          run: context.sendReview,
         });
       const version = context.version;
       if (version) {

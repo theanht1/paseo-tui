@@ -1,18 +1,15 @@
 import { expect, it } from "vitest";
 import { diffToolTab, diffToolTerminal, resolveDiffTool } from "./diff-tool.js";
 
-it("prefers --diff-tool, then PASEO_TUI_DIFF_TOOL, then lazygit", () => {
-  expect(resolveDiffTool(undefined, {})).toBe("lazygit");
+it("prefers --diff-tool, then PASEO_TUI_DIFF_TOOL, then the config, then lazygit", () => {
+  const env = { PASEO_TUI_DIFF_TOOL: "tig status" };
+  expect(resolveDiffTool(" gitui ", env, "hunk")).toBe("gitui");
+  expect(resolveDiffTool(undefined, env, "hunk")).toBe("tig status");
   expect(
-    resolveDiffTool(undefined, { PASEO_TUI_DIFF_TOOL: "tig status" }),
-  ).toBe("tig status");
-  expect(
-    resolveDiffTool(" gitui ", { PASEO_TUI_DIFF_TOOL: "tig status" }),
-  ).toBe("gitui");
-  expect(resolveDiffTool(undefined, { PASEO_TUI_DIFF_TOOL: "  " })).toBe(
-    "lazygit",
-  );
-  expect(() => resolveDiffTool(" ", {})).toThrow("--diff-tool");
+    resolveDiffTool(undefined, { PASEO_TUI_DIFF_TOOL: "  " }, "hunk"),
+  ).toBe("hunk");
+  expect(resolveDiffTool(undefined, {}, undefined)).toBe("lazygit");
+  expect(() => resolveDiffTool(" ", {}, "hunk")).toThrow("--diff-tool");
 });
 
 it("runs the command through sh in a terminal named after the program", () => {
@@ -22,6 +19,18 @@ it("runs the command through sh in a terminal named after the program", () => {
     args: ["-c", "lazygit"],
   });
   expect(diffToolTerminal("/opt/bin/gitui --watcher").name).toBe("gitui");
+});
+
+it("opens plain hunk as a live diff that shows agent notes, and keeps explicit arguments", () => {
+  expect(diffToolTerminal("hunk")).toEqual({
+    name: "hunk",
+    command: "sh",
+    args: ["-c", "hunk diff --watch --agent-notes"],
+  });
+  expect(diffToolTerminal("hunk diff main --watch").args).toEqual([
+    "-c",
+    "hunk diff main --watch",
+  ]);
 });
 
 it("finds the tool's open tab in the workspace only", () => {

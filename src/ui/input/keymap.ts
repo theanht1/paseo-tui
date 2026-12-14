@@ -66,6 +66,8 @@ export type Action =
         /** Returns to the workspace open before this one. */
         | "workspace.last"
         | "diff.open"
+        /** Sends the comments left in Hunk to the workspace's agent. */
+        | "review.send"
         | "workspace.editor"
         | "history.open"
         | "agent.unarchive"
@@ -281,7 +283,7 @@ export function dispatch(
   const candidate =
     mode.kind === "normal" &&
     mode.pending === "g" &&
-    (key === "g" || key === "d" || key === "e")
+    (key === "g" || key === "d" || key === "s" || key === "e")
       ? `g ${key}`
       : key;
   const binding = bindings.find(
@@ -360,8 +362,8 @@ export function interrupt(mode: Mode): { mode: Mode; action: Action | null } {
 /**
  * Actions that are keystrokes within another surface (the palette itself, copy and hint
  * keys, search typing), single-step moves the Command Center's own list replaces, or
- * ones it already lists as its own items (History…, Unarchive, Clear session, Jump to prompt…, the
- * message queue's items).
+ * ones it already lists as its own items (History…, Unarchive, Clear session, Jump to prompt…,
+ * Send Hunk review, the message queue's items).
  */
 const KEYSTROKE_ONLY: ReadonlySet<Action["type"]> = new Set([
   "normal",
@@ -384,6 +386,7 @@ const KEYSTROKE_ONLY: ReadonlySet<Action["type"]> = new Set([
   "workspace.togglePin",
   "workspace.labels",
   "prompts.open",
+  "review.send",
   "timeline.goto",
   "queue.select",
   "queue.send",
@@ -396,7 +399,7 @@ export interface PaletteAction {
   action: Action;
   title: string;
   shortcut: string;
-  /** Words from the action's id, so "diff" finds "Open changes (lazygit)". */
+  /** Words from the action's id, so "diff" finds "Open changes". */
   keywords: string[];
 }
 function actionKeywords(action: Action): string[] {

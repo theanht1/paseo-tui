@@ -13,6 +13,9 @@ export interface QueueSnapshot {
   /** Set after a failed or stopped turn, so nothing is sent into it until resumed. */
   paused: boolean;
 }
+export type SubmitResult =
+  | { kind: "sent" | "queued" }
+  | { kind: "failed"; message: string };
 type Hold = ReturnType<TimelineRegistry["acquire"]>;
 
 /**
@@ -101,12 +104,35 @@ function createMessageQueue(
     publish({ items: snapshot.items.filter((entry) => entry !== item) });
     return item.text;
   }
+  function enqueue(text: string) {
+    if (!text.trim()) return;
+    publish({ items: [...snapshot.items, { id: `q${++next}`, text }] });
+  }
   return {
     subscribe: emitter.subscribe,
     getSnapshot: () => snapshot,
-    enqueue(text: string) {
-      if (!text.trim()) return;
-      publish({ items: [...snapshot.items, { id: `q${++next}`, text }] });
+    enqueue,
+    /** Sends now, or queues behind a running turn; works with no pane showing the agent. */
+    async submit(text: string): Promise<SubmitResult> {
+      const held = registry.acquire(agent);
+      try {
+        await held.store.open();
+        const store = held.store;
+        const { status, error, turn } = store.getSnapshot();
+        if (status !== "ready")
+          return { kind: "failed", message: error ?? "Agent unavailable" };
+        if (turn.kind === "running" || turn.kind === "stopping") {
+          enqueue(text);
+          return { kind: "queued" };
+        }
+        await store.send(text);
+        const failure = store.getSnapshot().lastActionError;
+        return failure
+          ? { kind: "failed", message: failure }
+          : { kind: "sent" };
+      } finally {
+        held.release();
+      }
     },
     remove(id: string) {
       take(id);

@@ -25,6 +25,8 @@ export interface UserConfig {
   editor?: string;
   /** The command that opens a file from the chat (`F`, clicks); default `vim`. */
   fileEditor?: string;
+  /** The command `g d` runs in a workspace tab; default `lazygit`. */
+  diffTool?: string;
 }
 
 /** `default` keeps a provider's headline window; an array lists exact usage ids. */
@@ -48,6 +50,7 @@ const SETTINGS = [
   "usage",
   "editor",
   "fileEditor",
+  "diffTool",
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -245,6 +248,7 @@ export function parseUserConfig(text: string, source: string): UserConfig {
     parseCommand,
     errors,
   );
+  const diffTool = parseFlag("diffTool", value.diffTool, parseCommand, errors);
   if (errors.length > 0)
     throw new Error(
       `Invalid config ${source}:\n${errors.map((error) => `  - ${error}`).join("\n")}`,
@@ -257,6 +261,7 @@ export function parseUserConfig(text: string, source: string): UserConfig {
     ...(usage === undefined ? {} : { usage }),
     ...(editor === undefined ? {} : { editor }),
     ...(fileEditor === undefined ? {} : { fileEditor }),
+    ...(diffTool === undefined ? {} : { diffTool }),
   };
 }
 

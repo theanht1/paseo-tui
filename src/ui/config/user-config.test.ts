@@ -73,7 +73,7 @@ test("lists every problem in one startup error", () => {
     new RegExp(
       [
         "^Invalid config /home/me/\\.config/paseo-tui/config\\.json:",
-        '  - unknown setting "colour" \\(expected keys, theme, prefix, notify, usage, editor, fileEditor\\)',
+        '  - unknown setting "colour" \\(expected keys, theme, prefix, notify, usage, editor, fileEditor, diffTool\\)',
         '  - keys\\."pane\\.zoom": expected a key string or an array of key strings',
         '  - keys\\."tab\\.explode": unknown action; valid: .*',
         '  - theme\\.accent: "orange" is not a hex color \\(#rgb, #rrggbb or #rrggbbaa\\)',
@@ -156,6 +156,15 @@ test("parses and validates the editor command", () => {
   );
 });
 
+test("parses and validates the diff tool command", () => {
+  expect(parseUserConfig('{"diffTool": " hunk "}', "c.json").diffTool).toBe(
+    "hunk",
+  );
+  expect(parseUserConfig("{}", "c.json").diffTool).toBeUndefined();
+  expect(() => parseUserConfig('{"diffTool": ""}', "c.json")).toThrow(
+    "  - diffTool: needs a command",
+  );
+});
 test("parses and validates the file editor command", () => {
   expect(parseUserConfig('{"fileEditor": "nvim"}', "c.json").fileEditor).toBe(
     "nvim",

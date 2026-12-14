@@ -727,7 +727,7 @@ describe("Command Center shortcut actions", () => {
   it("finds actions by their id words, e.g. diff for g d", async () => {
     const { app } = await setup();
     await palette(app, "diff");
-    expect(app.lastFrame()).toContain("Open changes (lazygit)");
+    expect(app.lastFrame()).toContain("Open changes");
     expect(app.lastFrame()).toContain("g d");
   });
   it("quits at once from Quit", async () => {

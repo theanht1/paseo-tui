@@ -76,6 +76,38 @@ function texts(queue: {
 }
 
 describe("message queue", () => {
+  it("submits to an idle agent at once, opening its timeline only for the send", async () => {
+    const { port, queue, registry, opened } = await setup("idle");
+    expect(await queue.submit("review")).toEqual({ kind: "sent" });
+    expect(port.calls).toEqual(["send review"]);
+    registry.acquire(agent("a"));
+    expect(opened).toHaveLength(2);
+  });
+  it("queues a submit while the turn runs, and sends it when the turn ends", async () => {
+    const { port, queue } = await setup("running");
+    expect(await queue.submit("review")).toEqual({ kind: "queued" });
+    expect(port.calls).toEqual([]);
+    port.turn({ type: "turn_completed" });
+    await settle();
+    expect(port.calls).toEqual(["send review"]);
+  });
+  it("reports why a submit failed", async () => {
+    const refused = await setup("idle");
+    refused.port.sendError = new Error("host offline");
+    expect(await refused.queue.submit("review")).toEqual({
+      kind: "failed",
+      message: "host offline",
+    });
+    const unopened = await setup("idle");
+    unopened.port.fetchTail = async () => {
+      throw new Error("no such agent");
+    };
+    expect(await unopened.queue.submit("review")).toEqual({
+      kind: "failed",
+      message: "no such agent",
+    });
+    expect(unopened.port.calls).toEqual([]);
+  });
   it("holds messages while the turn runs and sends the oldest at each turn end", async () => {
     const { port, queue, queues } = await setup();
     queue.enqueue("first");

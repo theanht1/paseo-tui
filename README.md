@@ -29,7 +29,7 @@ Or run it once without installing: `npx paseo-tui`. With no options it connects 
 | `--prefix <key>`    | Pane prefix, `C-<letter>` only (default: config `prefix`, else `C-b`)                                   |
 | `--no-mouse`        | Disable mouse input                                                                                     |
 | `--notify <how>`    | Alert when an agent needs you: `osc9`, `osc777`, `bell`, `off` (default: config `notify`, else `osc9`)  |
-| `--diff-tool <cmd>` | Tool `g d` opens (default: `PASEO_TUI_DIFF_TOOL`, else `lazygit`)                                       |
+| `--diff-tool <cmd>` | Tool `g d` opens (default: `PASEO_TUI_DIFF_TOOL`, else config `diffTool`, else `lazygit`)               |
 | `-h`, `--help`      | Show help                                                                                               |
 | `-v`, `--version`   | Show paseo-tui and @getpaseo/client versions                                                            |
 
@@ -39,11 +39,13 @@ Set `NO_COLOR=1` for terminal-default colors.
 
 ### Configuration
 
-The optional config file is JSON. Flags override `prefix` and `notify`; any problem (unknown setting or action, bad key or color, key conflict) stops startup with a list of every issue.
+The optional config file is JSON. Flags override `prefix`, `notify` and `diffTool`; any problem (unknown setting or action, bad key or color, key conflict) stops startup with a list of every issue.
 
 The optional `editor` setting (default `nvim`) is the command `g e` (or **Open workspace in editor** in the Command Center) runs as `sh -c "<editor> ."` in a terminal tab in the selected workspace's directory on the daemon host, so it may carry arguments, e.g. `{ "editor": "code -w" }`. If an editor tab is already open there, `g e` focuses it.
 
 The optional `fileEditor` setting (default `vim`) is the command that opens a file from the chat (`F` hints, clicks, `g f` in copy mode) in a terminal tab on the daemon host, e.g. `{ "fileEditor": "nvim" }`. Vim-family editors (`vi`, `vim`, `nvim`, `view`, `gvim`, `mvim`) open at the line and column; other editors get `+<line>`, which nano, emacs, micro and most terminal editors accept. The command may carry arguments (`"nvim -u NONE"`); then it runs through `sh -c`.
+
+The optional `diffTool` setting (default `lazygit`) is the command `g d` runs, e.g. `{ "diffTool": "hunk" }` to [review with Hunk](#review-with-hunk). `--diff-tool` and `PASEO_TUI_DIFF_TOOL` override it.
 
 ```json
 {
@@ -165,7 +167,8 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | Normal                     | `S`                                        | Group sidebar by project / status                  |
 | Normal                     | `]` / `[`                                  | Next / previous workspace                          |
 | Normal                     | `1`–`9`                                    | Select tab by position                             |
-| Normal                     | `g d`                                      | Open changes in lazygit (a tab)                    |
+| Normal                     | `g d`                                      | Open changes in the diff tool (a tab)              |
+| Normal                     | `g s`                                      | Send the Hunk review to the workspace's agent      |
 | Normal                     | `g e`                                      | Open workspace in editor                           |
 | Normal                     | `H`                                        | Session history                                    |
 | Normal pane                | `t`                                        | Jump to a prompt in this session                   |
@@ -228,7 +231,20 @@ While the agent works, `Enter` adds the message to a queue shown above the promp
 
 `F` labels the file paths and `http(s)` links on screen. Markdown files and PNG, JPEG, WebP and GIF images open in the file preview. Other text files open in a `fileEditor` tab (default vim) on the daemon host. HTML, SVG, other images, video, audio, PDFs, office documents and fonts open with the OS opener of the machine running the TUI. For an agent on a remote host, the file is fetched first (up to 64 MB) into a private temp copy that is deleted on exit. Remote HTML is fetched as a single file; neighboring CSS, scripts and images are not fetched. A link opens in the default browser of the machine running the TUI (`open`, `xdg-open` or `rundll32`, started without a shell), so a `localhost` link from an agent on a remote host refers to this machine. Clicking a link and `g f` in copy mode do the same.
 
-`g d` (or **Open changes (lazygit)** in the Command Center) runs the diff tool in a terminal tab in the selected workspace's directory, or focuses its tab if one is already open there. Quitting the tool closes the tab and returns to the tab you came from. Pick another tool with `--diff-tool "tig status"` or `PASEO_TUI_DIFF_TOOL`; the command runs through `sh -c` on the daemon host.
+`g d` (or **Open changes** in the Command Center) runs the diff tool in a terminal tab in the selected workspace's directory, or focuses its tab if one is already open there. Quitting the tool closes the tab and returns to the tab you came from. Pick another tool with the `diffTool` setting, `PASEO_TUI_DIFF_TOOL` or `--diff-tool "tig status"`; the command runs through `sh -c` on the daemon host.
+
+### Review with Hunk
+
+With `"diffTool": "hunk"` in the [config file](#configuration) (or `--diff-tool hunk`), you can comment on an agent's changes in [Hunk](https://github.com/modem-dev/hunk) and have the agent answer there:
+
+1. `g d` opens `hunk diff --watch --agent-notes` on the workspace's uncommitted changes.
+2. Comment with `c` and save with `Ctrl-S`, as many times as you like, then press `Ctrl-]` to leave terminal input.
+3. `g s` (or **Send Hunk review to agent** in the Command Center) asks the agent to work through your comments. It makes the changes that are needed and replies to each comment in Hunk.
+4. Answer a reply with `R`, or add comments, and press `g s` again. The agent handles only threads where you wrote last.
+
+The review goes to the main agent in [main view](#main-view), else to the workspace's only agent; with several, you pick one. While the agent's turn runs, the review waits in its message queue.
+
+Hunk must be installed on the daemon host, and the agent must be able to reach localhost there. Comments live only while Hunk runs: quitting it deletes them, and a file's comments disappear when it leaves the diff, for example after a commit. To review committed work too, pass the arguments yourself, e.g. `"diffTool": "hunk diff main --watch --agent-notes"`.
 
 ### File preview
 

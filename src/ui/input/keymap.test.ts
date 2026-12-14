@@ -166,10 +166,18 @@ test("gd opens the diff tool from either context and is in the Command Center", 
   }
   expect(paletteActions("Ctrl-B")).toContainEqual({
     action: { type: "diff.open" },
-    title: "Open changes (lazygit)",
+    title: "Open changes",
     shortcut: "g d",
     keywords: ["diff", "open"],
   });
+});
+test("gs sends the review from either context", () => {
+  for (const context of ["sidebar", "pane"] as const) {
+    const first = dispatch(normal, context, key("g"));
+    expect(dispatch(first.mode, context, key("s")).action).toEqual({
+      type: "review.send",
+    });
+  }
 });
 test("Cmd-Shift-A opens a new tab from every mode, including text input modes", () => {
   for (const mode of [

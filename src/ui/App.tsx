@@ -30,7 +30,7 @@ import {
 } from "../state/timeline-store.js";
 import type { UsageStore } from "../state/usage-store.js";
 import { AgentPane } from "./agent/AgentPane.js";
-import { shortPath } from "./agent/agent-display.js";
+import { agentName, shortPath } from "./agent/agent-display.js";
 import {
   type ArchivedViews,
   type ArchivedWorkspace,
@@ -244,7 +244,12 @@ import {
   TimelineView,
 } from "./timeline/TimelineView.js";
 import { type ExternalStore, useStore } from "./use-store.js";
-import { DEFAULT_DIFF_TOOL } from "./workspace/diff-tool.js";
+import { DEFAULT_DIFF_TOOL, diffToolTab } from "./workspace/diff-tool.js";
+import {
+  REVIEW_PROMPT,
+  reviewTarget,
+  usesHunk,
+} from "./workspace/hunk-review.js";
 import {
   canBeMain,
   focusedTab,
@@ -1714,6 +1719,16 @@ export function App({
         setHelp(false);
         manager.openDiffTool(diffTool, visibleTerminals);
         break;
+      case "review.send": {
+        const step = sendReview();
+        if (!step) break;
+        manager.close();
+        setHelp(false);
+        setPaletteStep(step);
+        returnMode.current = paletteReturnMode(mode);
+        setMode({ kind: "palette" });
+        break;
+      }
       case "workspace.editor":
         setHelp(false);
         manager.openEditor(editor, visibleTerminals);
@@ -2420,6 +2435,56 @@ export function App({
         );
       }
     : undefined;
+  async function submitReview(agent: PaseoAgent) {
+    const result = await queues.forAgent(agent).submit(REVIEW_PROMPT);
+    const name = agentName(agent);
+    setNotice({
+      text:
+        result.kind === "failed"
+          ? `Could not send the review to ${name}: ${result.message}`
+          : `Review ${result.kind} ${result.kind === "sent" ? "to" : "for"} ${name}`,
+    });
+  }
+  /** Sends the selected workspace's Hunk review; returns a step when the user must pick the agent. */
+  function sendReview(): CommandStep | undefined {
+    if (!usesHunk(diffTool)) {
+      setNotice({ text: "Set diffTool to hunk in the config to send reviews" });
+      return;
+    }
+    if (!selectedWorkspace) return;
+    const { id } = selectedWorkspace;
+    if (!diffToolTab(id, visibleTerminals, diffTool)) {
+      setNotice({
+        text: `Open Hunk with ${shortcut({ type: "diff.open" }) ?? "Open changes"} first`,
+      });
+      return;
+    }
+    const main = mainViews.get(id);
+    const target = reviewTarget(id, flat, main?.on ? main.mainAgentId : null);
+    switch (target.kind) {
+      case "agent":
+        void submitReview(target.agent);
+        return;
+      case "none":
+        setNotice({ text: "No agent in this workspace" });
+        return;
+      case "choose":
+        return {
+          kind: "choice",
+          title: "Send Hunk review to",
+          items: () =>
+            target.agents.map((agent) => ({
+              id: `review:${agent.id}`,
+              group: "Agents",
+              title: agentName(agent),
+              subtitle: `${agent.provider} · ${agent.status}`,
+              run(): undefined {
+                void submitReview(agent);
+              },
+            })),
+        };
+    }
+  }
   /** The builtin Command Center source's view of this render. */
   function builtinContext() {
     return {
@@ -2473,6 +2538,7 @@ export function App({
       },
       goto: gotoPrompt,
       restorePrompt,
+      ...(usesHunk(diffTool) ? { sendReview } : {}),
       refreshProviders: refreshAllProviders,
       open,
       changeLayout(change: (layout: Layout) => Layout) {

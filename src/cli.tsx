@@ -98,7 +98,8 @@ Options:
   --notify <how>   Alert when an agent needs you: osc9, osc777, bell, or off
                    (default: config notify, else osc9)
   --diff-tool <cmd> Command g d runs in a workspace tab
-                   (default: PASEO_TUI_DIFF_TOOL or lazygit)
+                   (default: PASEO_TUI_DIFF_TOOL, else config diffTool,
+                   else lazygit); hunk also lets g s send your comments to the agent
   -h, --help       Show help
   -v, --version    Show paseo-tui and @getpaseo/client versions
 
@@ -106,7 +107,7 @@ Environment: PASEO_TUI_KEY_LOG=<file> logs every key the terminal sends
 (raw bytes and how it parsed), to debug shortcuts that don't fire.
 
 Config keys: "keys" (rebind actions), "theme" (hex color overrides), "prefix",
-"notify". Layouts and your project, workspace and tab order are saved in
+"notify", "diffTool". Layouts and your project, workspace and tab order are saved in
 $XDG_STATE_HOME/paseo-tui/ (layouts.json, order.json, label-filter.json).
 `;
 
@@ -196,7 +197,11 @@ async function main() {
   const newWorkspaceMemory = await loadNewWorkspaceMemory(
     filePreferenceStorage(newWorkspacePath(process.env, homedir())),
   );
-  const diffTool = resolveDiffTool(values["diff-tool"], process.env);
+  const diffTool = resolveDiffTool(
+    values["diff-tool"],
+    process.env,
+    config.diffTool,
+  );
   const target = resolveTarget(
     { host: values.host, home: values.home },
     process.env,

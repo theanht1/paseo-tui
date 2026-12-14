@@ -606,7 +606,13 @@ export const BINDINGS: readonly Binding[] = [
     keys: "g d",
     modes: ["normal"],
     action: { type: "diff.open" },
-    description: "Open changes (lazygit)",
+    description: "Open changes",
+  },
+  {
+    keys: "g s",
+    modes: ["normal"],
+    action: { type: "review.send" },
+    description: "Send Hunk review to agent",
   },
   {
     keys: "g e",
