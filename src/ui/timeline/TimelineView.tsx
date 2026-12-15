@@ -389,9 +389,10 @@ export function TimelineView({
   const urlLabels = useMemo(() => markdownUrlLabels(blocks), [blocks]);
   useEffect(() => {
     files?.verifier.request(
+      agent.id,
       links.filter((link) => link.source === "text").map((link) => link.path),
     );
-  }, [files, links]);
+  }, [files, links, agent.id]);
   const verified = useStore(files?.verifier ?? NO_VERIFIER);
   const resolver = useMemo(
     () =>
