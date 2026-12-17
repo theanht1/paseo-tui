@@ -5,7 +5,7 @@ import type { TimelineRegistry } from "../../state/timeline-registry.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
 import { agent, timelineStore } from "../../test/fixtures.js";
 import { createPaneTimelines } from "./pane-timelines.js";
-import type { PaneNode } from "./split-tree.js";
+import { EMPTY_PANE, type PaneNode } from "./split-tree.js";
 
 function fakeRegistry() {
   const emitter = createEmitter();
@@ -42,7 +42,11 @@ function fakeRegistry() {
   return { registry, held };
 }
 function pane(id: string, agentId: string | null): PaneNode {
-  return { kind: "pane", id, agentId };
+  return {
+    kind: "pane",
+    id,
+    content: agentId !== null ? { kind: "agent", agentId } : EMPTY_PANE,
+  };
 }
 
 test("holds one timeline per pane whose agent is known", () => {

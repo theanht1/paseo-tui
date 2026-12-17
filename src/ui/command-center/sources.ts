@@ -24,6 +24,7 @@ import {
 } from "../schedules/schedule-commands.js";
 import {
   type OpenTerminalsContext,
+  openTerminalSplitCommands,
   openTerminalsCommand,
 } from "../terminal/open-terminals.js";
 import { type UsageSource, usageCommands } from "../usage/usage-commands.js";
@@ -282,7 +283,10 @@ export function builtinSource(context: BuiltinContext): CommandSource {
             subtitle,
             run(): undefined {
               context.changeLayout((layout) =>
-                assign(split(layout, "right"), agent.id),
+                assign(split(layout, "right"), {
+                  kind: "agent",
+                  agentId: agent.id,
+                }),
               );
             },
           });
@@ -313,7 +317,10 @@ export function builtinSource(context: BuiltinContext): CommandSource {
         });
       if (context.history) items.push(sessionHistoryCommand(context.history));
       if (context.openTerminals)
-        items.push(openTerminalsCommand(context.openTerminals));
+        items.push(
+          openTerminalsCommand(context.openTerminals),
+          ...openTerminalSplitCommands(context.openTerminals),
+        );
       items.push(...agentCommands(context), ...fileCommands(context));
       if (context.paths) items.push(...pathCommands(context.paths));
       if (context.manage) items.push(...manageCommands(context.manage));

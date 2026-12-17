@@ -26,6 +26,8 @@ export function ManagementOverlayView({
   onMark,
   canMakeMain,
   onMakeMain,
+  canSplit,
+  onSplit,
 }: {
   overlay: ManagementOverlay;
   manager: ManagementController;
@@ -38,6 +40,8 @@ export function ManagementOverlayView({
   onMark(workspace: WorkspaceRow, kind: ReadAction["kind"]): void;
   canMakeMain(tab: WorkspaceTab): boolean;
   onMakeMain(tab: WorkspaceTab): void;
+  canSplit?(): boolean;
+  onSplit?(tab: WorkspaceTab, direction: "right" | "down"): void;
 }) {
   switch (overlay.kind) {
     case "closed":
@@ -75,6 +79,8 @@ export function ManagementOverlayView({
             mark: onMark,
             canMakeMain,
             makeMain: onMakeMain,
+            ...(canSplit ? { canSplit } : {}),
+            ...(onSplit ? { split: onSplit } : {}),
           })}
           onClose={manager.close}
         />

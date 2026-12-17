@@ -124,28 +124,90 @@ it("reconciles pane assignments after archive while preserving pending creation"
   const { reconcileWorkspaceLayout } = await import(
     "./workspace-navigation.js"
   );
-  const { assign, initialLayout, panes, split } = await import(
+  const { assign, EMPTY_PANE, initialLayout, panes, split } = await import(
     "../layout/split-tree.js"
   );
   const old = agent("a", { workspaceId: "main" });
   const neighbor = agent("b", { workspaceId: "branch" });
   const layout = assign(
-    split(assign(initialLayout(), old.id), "right"),
-    "pending",
+    split(assign(initialLayout(), { kind: "agent", agentId: old.id }), "right"),
+    { kind: "agent", agentId: "pending" },
   );
   const context = {
     agents: [old, neighbor],
+    terminals: [],
     tab: { kind: "agent" as const, key: "agent:b", agent: neighbor },
     pendingAgentIds: new Set(["pending"]),
     isWorkspaceRemoved: (id: string) => id === "main",
   };
   const pending = reconcileWorkspaceLayout(layout, context);
-  expect(panes(pending).map((pane) => pane.agentId)).toEqual([null, "pending"]);
+  expect(panes(pending).map((pane) => pane.content)).toEqual([
+    EMPTY_PANE,
+    { kind: "agent", agentId: "pending" },
+  ]);
   const completed = reconcileWorkspaceLayout(pending, {
     ...context,
     pendingAgentIds: new Set<string>(),
   });
-  expect(panes(completed).map((pane) => pane.agentId)).toEqual([null, "b"]);
+  expect(panes(completed).map((pane) => pane.content)).toEqual([
+    EMPTY_PANE,
+    { kind: "agent", agentId: "b" },
+  ]);
+});
+
+it("reconciles terminal panes, clearing exited ones and assigning selected terminal tabs", async () => {
+  const { reconcileWorkspaceLayout } = await import(
+    "./workspace-navigation.js"
+  );
+  const { assign, EMPTY_PANE, initialLayout, panes, split } = await import(
+    "../layout/split-tree.js"
+  );
+  const a = agent("a", { workspaceId: "main" });
+  const shell = { id: "sh", workspaceId: "main", cwd: "/repo", name: "Shell" };
+  const diff = { id: "lg", workspaceId: "main", cwd: "/repo", name: "lazygit" };
+  const layout = assign(
+    split(assign(initialLayout(), { kind: "agent", agentId: a.id }), "right"),
+    { kind: "terminal", terminalId: diff.id },
+  );
+  // While diff is live, both panes stay assigned.
+  const live = reconcileWorkspaceLayout(layout, {
+    agents: [a],
+    terminals: [shell, diff],
+    tab: { kind: "terminal", key: "terminal:lg", terminal: diff },
+    pendingAgentIds: new Set(),
+    isWorkspaceRemoved: () => false,
+  });
+  expect(panes(live).map((pane) => pane.content)).toEqual([
+    { kind: "agent", agentId: "a" },
+    { kind: "terminal", terminalId: "lg" },
+  ]);
+  // Once diff exits and navigation moves to shell, the focused pane takes shell.
+  const replaced = reconcileWorkspaceLayout(live, {
+    agents: [a],
+    terminals: [shell],
+    tab: { kind: "terminal", key: "terminal:sh", terminal: shell },
+    pendingAgentIds: new Set(),
+    isWorkspaceRemoved: () => false,
+  });
+  expect(panes(replaced).map((pane) => pane.content)).toEqual([
+    { kind: "agent", agentId: "a" },
+    { kind: "terminal", terminalId: "sh" },
+  ]);
+  // If an unfocused terminal exits while agent is focused, the unfocused pane empties.
+  const unfocusedExit = reconcileWorkspaceLayout(
+    { ...live, focusedId: "0" },
+    {
+      agents: [a],
+      terminals: [shell],
+      tab: { kind: "agent", key: "agent:a", agent: a },
+      pendingAgentIds: new Set(),
+      isWorkspaceRemoved: () => false,
+    },
+  );
+  expect(panes(unfocusedExit).map((pane) => pane.content)).toEqual([
+    { kind: "agent", agentId: "a" },
+    EMPTY_PANE,
+  ]);
 });
 
 it("returns to the tab an editor terminal was opened from once its terminal exits", async () => {

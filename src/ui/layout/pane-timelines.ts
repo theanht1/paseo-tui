@@ -2,7 +2,7 @@ import type { PaseoAgent } from "@getpaseo/client";
 import { createEmitter } from "../../state/emitter.js";
 import type { TimelineRegistry } from "../../state/timeline-registry.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
-import type { PaneNode } from "./split-tree.js";
+import { type PaneNode, paneAgentId } from "./split-tree.js";
 
 type Hold = ReturnType<TimelineRegistry["acquire"]>;
 
@@ -27,11 +27,12 @@ export function createPaneTimelines(registry: TimelineRegistry) {
     sync(panes: readonly PaneNode[], agents: readonly PaseoAgent[]) {
       const wanted = new Set<string>();
       for (const pane of panes) {
-        if (!pane.agentId) continue;
-        const key = `${pane.id}:${pane.agentId}`;
+        const agentId = paneAgentId(pane);
+        if (!agentId) continue;
+        const key = `${pane.id}:${agentId}`;
         wanted.add(key);
         if (holds.has(key)) continue;
-        const agent = agents.find((candidate) => candidate.id === pane.agentId);
+        const agent = agents.find((candidate) => candidate.id === agentId);
         if (agent) holds.set(key, registry.acquire(agent));
       }
       for (const [key, hold] of holds)

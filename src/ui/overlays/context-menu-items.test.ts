@@ -18,11 +18,15 @@ function recorder(
   canPin = false,
   canMakeMain = false,
   read: ReadAction | null = null,
+  canSplit = false,
 ) {
   const events: string[] = [];
   const actions: MenuActions = {
     canMakeMain: () => canMakeMain,
     makeMain: (target) => events.push(`main ${target.key}`),
+    canSplit: () => canSplit,
+    split: (target, direction) =>
+      events.push(`split ${direction} ${target.key}`),
     rename: () => events.push("rename"),
     archive: (target) => events.push(`archive ${target.id}`),
     labels: (target) => events.push(`labels ${target.id}`),
@@ -69,6 +73,32 @@ it("lists only Rename for a tab", () => {
   expect(
     menuItems({ kind: "tab", tab }, actions).map((item) => item.id),
   ).toEqual(["rename"]);
+});
+
+it("offers Split right and Split down for any tab when splitting is available", () => {
+  const terminalTab: WorkspaceTab = {
+    kind: "terminal",
+    key: "terminal:nvim",
+    terminal: {
+      id: "nvim",
+      workspaceId: "one",
+      cwd: "/repo/one",
+      name: "nvim",
+    },
+  };
+  const { actions, events } = recorder(false, false, null, true);
+  const items = menuItems({ kind: "tab", tab: terminalTab }, actions);
+  expect(items.map((item) => [item.id, item.title, item.shortcut])).toEqual([
+    ["rename", "Rename", "r"],
+    ["split-right", "Split right", "v"],
+    ["split-down", "Split down", "s"],
+  ]);
+  for (const item of items) item.run();
+  expect(events).toEqual([
+    "rename",
+    "split right terminal:nvim",
+    "split down terminal:nvim",
+  ]);
 });
 
 it("offers Make main with m for a tab that can become the main agent", () => {

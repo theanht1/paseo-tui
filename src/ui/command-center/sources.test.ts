@@ -9,13 +9,17 @@ import {
   assign,
   initialLayout,
   type Layout,
+  paneAgentId,
   panes,
 } from "../layout/split-tree.js";
 import { type CommandStep, rankCommands } from "./registry.js";
 import { builtinSource } from "./sources.js";
 
 function setup(status: "running" | "idle" = "idle") {
-  let layout: Layout = assign(initialLayout(), "old");
+  let layout: Layout = assign(initialLayout(), {
+    kind: "agent",
+    agentId: "old",
+  });
   const value = agent("alpha", { title: "Alpha agent", status });
   const actions: Action[] = [];
   const source = builtinSource({
@@ -45,11 +49,57 @@ describe("built-in commands", () => {
   it("splits then assigns, leaving the original pane unchanged", () => {
     const result = setup();
     result.items.find((i) => i.id === "agent:alpha:split")?.run();
-    expect(panes(result.layout()).map((p) => p.agentId)).toEqual([
-      "old",
-      "alpha",
-    ]);
+    expect(panes(result.layout()).map(paneAgentId)).toEqual(["old", "alpha"]);
     expect(result.layout().focusedId).toBe(at(panes(result.layout()), 1).id);
+  });
+  it("lists open terminals, editors and diff tools for split right and finds Close pane by delete split", () => {
+    const opened: string[] = [];
+    const items = builtinSource({
+      workspaces: [],
+      groups: [],
+      waiting: [],
+      focusedAgent: undefined,
+      focusedStore: null,
+      prefixLabel: "Ctrl-B",
+      openTerminals: {
+        terminals: () => [
+          {
+            id: "nvim",
+            workspaceId: "one",
+            cwd: "/repo/one",
+            name: "nvim",
+            title: "app.ts - NVIM",
+          },
+          {
+            id: "lg",
+            workspaceId: "one",
+            cwd: "/repo/one",
+            name: "lazygit",
+            title: "lazygit",
+          },
+        ],
+        workspace: () => ({ name: "one", place: ["Repo"] }),
+        editors: ["nvim"],
+        subscribe: () => () => {},
+        open() {},
+        openInSplit(tab) {
+          opened.push(tab.key);
+        },
+      },
+      open() {},
+      changeLayout() {},
+      workspace() {},
+      act() {},
+    }).items();
+    const nvimSplit = items.find((i) => i.id === "terminal:nvim:split");
+    const diffSplit = items.find((i) => i.id === "terminal:lg:split");
+    expect(nvimSplit?.title).toBe("Open nvim in split right");
+    expect(diffSplit?.title).toBe("Open lazygit in split right");
+    nvimSplit?.run();
+    diffSplit?.run();
+    expect(opened).toEqual(["terminal:nvim", "terminal:lg"]);
+    const deleteSplit = rankCommands(items, "delete split");
+    expect(deleteSplit[0]?.item.action).toEqual({ type: "pane.close" });
   });
   it("offers separate expand and collapse commands", () => {
     const result = setup();

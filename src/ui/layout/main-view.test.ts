@@ -12,7 +12,7 @@ import {
   resizeMainView,
   settleMainLayout,
 } from "./main-view.js";
-import { initialLayout, panes } from "./split-tree.js";
+import { EMPTY_PANE, initialLayout, panes } from "./split-tree.js";
 
 const area = { x: 0, y: 0, width: 100, height: 40 };
 const stacked: MainView = NO_MAIN_VIEW;
@@ -68,11 +68,17 @@ it("cycles main, other pane, list, skipping a hidden list", () => {
   expect(cycleMainFocus("other", false)).toBe("main");
 });
 
+const agentPane = (agentId: string) => ({ kind: "agent" as const, agentId });
+const terminalPane = (terminalId: string) => ({
+  kind: "terminal" as const,
+  terminalId,
+});
+
 it("builds main over other, focused on main", () => {
-  const layout = mainViewPanes("a", "b", null);
+  const layout = mainViewPanes("a", agentPane("b"), null);
   expect(panes(layout)).toEqual([
-    { kind: "pane", id: "main", agentId: "a" },
-    { kind: "pane", id: "other", agentId: "b" },
+    { kind: "pane", id: "main", content: agentPane("a") },
+    { kind: "pane", id: "other", content: agentPane("b") },
   ]);
   expect(layout.root).toMatchObject({ kind: "split", direction: "column" });
   expect(layout.focusedId).toBe("main");
@@ -81,35 +87,37 @@ it("builds main over other, focused on main", () => {
 
 it("keeps focus and zoom, and the same object when nothing changed", () => {
   const first = {
-    ...mainViewPanes("a", "b", null),
+    ...mainViewPanes("a", agentPane("b"), null),
     focusedId: "other",
     zoomedId: "other",
   };
-  expect(mainViewPanes("a", "b", first)).toBe(first);
-  expect(mainViewPanes("a", "c", first)).toMatchObject({
+  expect(mainViewPanes("a", agentPane("b"), first)).toBe(first);
+  expect(mainViewPanes("a", terminalPane("sh"), first)).toMatchObject({
     focusedId: "other",
     zoomedId: "other",
   });
 });
 
 it("starts over from a layout that is not a main view", () => {
-  expect(mainViewPanes("a", "b", initialLayout()).focusedId).toBe("main");
+  expect(mainViewPanes("a", agentPane("b"), initialLayout()).focusedId).toBe(
+    "main",
+  );
 });
 
 it("leaving brings the parked splits back, and never throws away a layout that is not main view's", () => {
   const splits = initialLayout();
-  const main = mainViewPanes("a", "b", null);
+  const main = mainViewPanes("a", agentPane("b"), null);
   expect(leaveMainLayout(main, splits)).toBe(splits);
   // Nothing parked: main view was recorded on while the normal layout was showing.
   expect(leaveMainLayout(splits, null)).toBe(splits);
   expect(panes(leaveMainLayout(main, null))).toEqual([
-    { kind: "pane", id: "0", agentId: null },
+    { kind: "pane", id: "0", content: EMPTY_PANE },
   ]);
 });
 
 it("says how the screen must change to match whether main view is on", () => {
   const splits = initialLayout();
-  const main = mainViewPanes("a", "b", null);
+  const main = mainViewPanes("a", agentPane("b"), null);
   expect(settleMainLayout(true, main)).toBe("keep");
   expect(settleMainLayout(false, splits)).toBe("keep");
   expect(settleMainLayout(true, splits)).toBe("enter");

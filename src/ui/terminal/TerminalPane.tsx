@@ -21,6 +21,7 @@ export function TerminalPane({
   paneFocused,
   onFocus,
   onExit,
+  surfaceId = "terminal-surface",
 }: {
   terminal: PaseoTerminalHandle;
   stream: TerminalStreamPort;
@@ -29,6 +30,7 @@ export function TerminalPane({
   onFocus(): void;
   /** The terminal's process exited (vim `:q`, lazygit `q`). */
   onExit?(): void;
+  surfaceId?: string;
 }) {
   const surface = useRef<TerminalSurfaceRenderable>(null);
   const exitRef = useRef(onExit);
@@ -66,7 +68,7 @@ export function TerminalPane({
       onMouseDown={onFocus}
     >
       <terminalSurface
-        id="terminal-surface"
+        id={surfaceId}
         ref={surface}
         width="100%"
         flexGrow={1}

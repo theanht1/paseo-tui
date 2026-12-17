@@ -153,6 +153,24 @@ export const BINDINGS: readonly Binding[] = [
     description: "Close pane",
   },
   {
+    keys: "",
+    modes: ["normal"],
+    action: { type: "pane.splitTerminal" },
+    description: "New terminal in split right",
+  },
+  {
+    keys: "",
+    modes: ["normal"],
+    action: { type: "pane.splitEditor" },
+    description: "Open workspace in editor in split right",
+  },
+  {
+    keys: "",
+    modes: ["normal"],
+    action: { type: "pane.splitDiff" },
+    description: "Open changes in split right",
+  },
+  {
     keys: "z",
     modes: ["prefix"],
     action: { type: "pane.zoom" },

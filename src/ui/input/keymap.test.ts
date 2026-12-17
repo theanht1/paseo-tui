@@ -730,3 +730,29 @@ test("prefix Space switches main view between stacked and side by side", () => {
     keywords: ["main", "arrange"],
   });
 });
+test("Ctrl-w q and Ctrl-w c close the focused split pane", () => {
+  const pending = dispatch(normal, "pane", key("w", true));
+  for (const second of [key("q"), key("c")])
+    expect(dispatch(pending.mode, "pane", second)).toEqual({
+      mode: normal,
+      action: { type: "pane.close" },
+    });
+});
+test("Close pane carries delete/split keywords and split open actions are in the Command Center", () => {
+  const actions = paletteActions("Ctrl-B");
+  const closeEntry = actions.find(
+    (entry) => entry.action.type === "pane.close",
+  );
+  expect(closeEntry?.keywords).toEqual(
+    expect.arrayContaining(["split", "delete", "remove", "unsplit"]),
+  );
+  for (const type of [
+    "pane.splitTerminal",
+    "pane.splitEditor",
+    "pane.splitDiff",
+  ] as const) {
+    const entry = actions.find((candidate) => candidate.action.type === type);
+    expect(entry).toBeDefined();
+    expect(entry?.shortcut).toBe("");
+  }
+});

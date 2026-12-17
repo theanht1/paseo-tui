@@ -1,5 +1,11 @@
 import type { PaseoAgent } from "@getpaseo/client";
-import { clearAgent, type Layout, type PaneNode, panes } from "./split-tree.js";
+import {
+  clearAgent,
+  type Layout,
+  type PaneNode,
+  paneAgentId,
+  panes,
+} from "./split-tree.js";
 
 const PENDING_MS = 10_000;
 
@@ -22,7 +28,7 @@ export function createPendingAgents() {
     ) {
       for (const id of created.keys())
         if (
-          !shown.some((pane) => pane.agentId === id) ||
+          !shown.some((pane) => paneAgentId(pane) === id) ||
           agents.some((agent) => agent.id === id) ||
           !fresh(id, now)
         )
@@ -35,13 +41,15 @@ export function createPendingAgents() {
       now: number,
     ): Layout {
       let next = layout;
-      for (const pane of panes(layout))
+      for (const pane of panes(layout)) {
+        const agentId = paneAgentId(pane);
         if (
-          pane.agentId &&
-          !agents.some((agent) => agent.id === pane.agentId) &&
-          !fresh(pane.agentId, now)
+          agentId &&
+          !agents.some((agent) => agent.id === agentId) &&
+          !fresh(agentId, now)
         )
-          next = clearAgent(next, pane.agentId);
+          next = clearAgent(next, agentId);
+      }
       return next;
     },
     /** Milliseconds until the next pending agent expires, or null once none is fresh. */

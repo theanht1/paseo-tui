@@ -3,8 +3,11 @@ import { createEmitter } from "../../state/emitter.js";
 import {
   assign,
   clearAgent,
+  clearTerminal,
   type Layout,
+  paneAgentId,
   panes,
+  paneTerminalId,
 } from "../layout/split-tree.js";
 import { NO_ORDER, type StoredOrder } from "./ordering.js";
 import {
@@ -242,6 +245,7 @@ export function createWorkspaceNavigation(
 
 interface WorkspaceLayoutContext {
   agents: readonly PaseoAgent[];
+  terminals: readonly PaseoTerminal[];
   tab: WorkspaceTab | null;
   pendingAgentIds: ReadonlySet<string>;
   isWorkspaceRemoved(id: string): boolean;
@@ -252,27 +256,44 @@ export function reconcileWorkspaceLayout(
 ): Layout {
   let result = previous;
   for (const pane of panes(previous)) {
-    const agent = context.agents.find((agent) => agent.id === pane.agentId);
-    if (
-      pane.agentId &&
-      (!agent ||
-        (agent.workspaceId != null &&
-          context.isWorkspaceRemoved(agent.workspaceId))) &&
-      !context.pendingAgentIds.has(pane.agentId)
-    )
-      result = clearAgent(result, pane.agentId);
+    if (pane.content.kind === "agent") {
+      const { agentId } = pane.content;
+      const agent = context.agents.find(
+        (candidate) => candidate.id === agentId,
+      );
+      if (
+        (!agent ||
+          (agent.workspaceId != null &&
+            context.isWorkspaceRemoved(agent.workspaceId))) &&
+        !context.pendingAgentIds.has(agentId)
+      )
+        result = clearAgent(result, agentId);
+    } else if (pane.content.kind === "terminal") {
+      const { terminalId } = pane.content;
+      const terminal = context.terminals.find(
+        (candidate) => candidate.id === terminalId,
+      );
+      if (!terminal || context.isWorkspaceRemoved(terminal.workspaceId))
+        result = clearTerminal(result, terminalId);
+    }
   }
   const tab = context.tab;
+  const focused = panes(result).find((pane) => pane.id === result.focusedId);
+  const focusedAgent = paneAgentId(focused);
+  const focusedPending =
+    focusedAgent !== null && context.pendingAgentIds.has(focusedAgent);
+  if (focusedPending) return result;
   if (
     tab?.kind === "agent" &&
-    context.agents.some((agent) => agent.id === tab.agent.id)
-  ) {
-    const focused = panes(result).find((pane) => pane.id === result.focusedId);
-    if (
-      focused?.agentId !== tab.agent.id &&
-      (!focused?.agentId || !context.pendingAgentIds.has(focused.agentId))
-    )
-      result = assign(result, tab.agent.id);
-  }
+    context.agents.some((agent) => agent.id === tab.agent.id) &&
+    focusedAgent !== tab.agent.id
+  )
+    result = assign(result, { kind: "agent", agentId: tab.agent.id });
+  else if (
+    tab?.kind === "terminal" &&
+    context.terminals.some((terminal) => terminal.id === tab.terminal.id) &&
+    paneTerminalId(focused) !== tab.terminal.id
+  )
+    result = assign(result, { kind: "terminal", terminalId: tab.terminal.id });
   return result;
 }

@@ -3,8 +3,10 @@ import { layoutsPath, loadLayoutMemory, pruneLayout } from "./layout-memory.js";
 import { type MainView, NO_MAIN_VIEW } from "./main-view.js";
 import {
   assign,
+  EMPTY_PANE,
   initialLayout,
   type Layout,
+  paneAgentId,
   panes,
   split,
   toggleZoom,
@@ -42,10 +44,18 @@ function scheduler() {
     },
   };
 }
+const agentPane = (agentId: string) => ({ kind: "agent" as const, agentId });
+const terminalPane = (terminalId: string) => ({
+  kind: "terminal" as const,
+  terminalId,
+});
 /** alpha | beta, beta focused and zoomed. */
 function twoPanes(): Layout {
   return toggleZoom(
-    assign(split(assign(initialLayout(), "alpha"), "right"), "beta"),
+    assign(
+      split(assign(initialLayout(), agentPane("alpha")), "right"),
+      agentPane("beta"),
+    ),
   );
 }
 const live = new Set(["alpha", "beta"]);
@@ -75,10 +85,10 @@ test("restores a recorded split, pane agents, zoom and tab after a restart", asy
     scheduler(),
   );
   expect(reopened.tabs()).toEqual(new Map([["one", "agent:beta"]]));
-  expect(reopened.restore("one", { agentIds: live, tabAgentId: null })).toEqual(
+  expect(reopened.restore("one", { agentIds: live, tabContent: null })).toEqual(
     twoPanes(),
   );
-  expect(reopened.restore("two", { agentIds: live, tabAgentId: null })).toBe(
+  expect(reopened.restore("two", { agentIds: live, tabContent: null })).toBe(
     null,
   );
 });
@@ -97,35 +107,91 @@ test("flush writes a pending change at once and skips unchanged records", async 
   expect(file.writes).toHaveLength(1);
 });
 
-test("restoring drops panes whose agents are gone and shows the opened tab", async () => {
+test("restoring drops panes whose agents or terminals are gone and shows the opened tab", async () => {
   const memory = await loadLayoutMemory(storage(), scheduler());
   memory.record("one", twoPanes(), "agent:beta", NO_MAIN_VIEW);
   const alone = memory.restore("one", {
     agentIds: new Set(["alpha"]),
-    tabAgentId: null,
+    tabContent: null,
   });
-  expect(alone && panes(alone).map((pane) => pane.agentId)).toEqual(["alpha"]);
+  expect(alone && panes(alone).map(paneAgentId)).toEqual(["alpha"]);
   expect(alone?.zoomedId).toBeNull();
   expect(alone?.focusedId).toBe(alone && panes(alone)[0]?.id);
 
   const focused = memory.restore("one", {
     agentIds: live,
-    tabAgentId: "alpha",
+    tabContent: agentPane("alpha"),
   });
   expect(focused?.focusedId).toBe("0");
   const assigned = memory.restore("one", {
     agentIds: new Set([...live, "gamma"]),
-    tabAgentId: "gamma",
+    tabContent: agentPane("gamma"),
   });
-  expect(assigned && panes(assigned).map((pane) => pane.agentId)).toEqual([
+  expect(assigned && panes(assigned).map(paneAgentId)).toEqual([
     "alpha",
     "gamma",
   ]);
 });
 
+test("remembers and prunes terminal panes alongside agents, and reads legacy agentId panes", async () => {
+  const mixed = assign(
+    split(assign(initialLayout(), agentPane("alpha")), "right"),
+    terminalPane("nvim"),
+  );
+  const file = storage();
+  const memory = await loadLayoutMemory(file, scheduler());
+  memory.record("one", mixed, "terminal:nvim", NO_MAIN_VIEW);
+  await memory.flush();
+
+  const reopened = await loadLayoutMemory(
+    storage(file.writes[0] ?? null),
+    scheduler(),
+  );
+  expect(
+    reopened.restore("one", {
+      agentIds: live,
+      terminalIds: new Set(["nvim"]),
+      tabContent: terminalPane("nvim"),
+    }),
+  ).toEqual(mixed);
+  const pruned = reopened.restore("one", {
+    agentIds: live,
+    terminalIds: new Set(),
+    tabContent: null,
+  });
+  expect(pruned && panes(pruned).map((pane) => pane.content)).toEqual([
+    agentPane("alpha"),
+  ]);
+
+  const legacy = await loadLayoutMemory(
+    storage(
+      JSON.stringify({
+        version: 1,
+        workspaces: {
+          one: {
+            layout: {
+              root: { kind: "pane", id: "0", agentId: "alpha" },
+              focusedId: "0",
+              zoomedId: null,
+              nextId: 1,
+            },
+            tab: "agent:alpha",
+          },
+        },
+      }),
+    ),
+    scheduler(),
+  );
+  expect(legacy.restore("one", { agentIds: live, tabContent: null })).toEqual(
+    assign(initialLayout(), agentPane("alpha")),
+  );
+});
+
 test("pruning every pane leaves one empty pane with a fresh id", () => {
   const layout = pruneLayout(twoPanes(), new Set());
-  expect(panes(layout)).toEqual([{ kind: "pane", id: "2", agentId: null }]);
+  expect(panes(layout)).toEqual([
+    { kind: "pane", id: "2", content: EMPTY_PANE },
+  ]);
   expect(layout.focusedId).toBe("2");
   expect(layout.nextId).toBe(3);
 });
@@ -145,7 +211,7 @@ test("ignores malformed state files and entries", async () => {
     scheduler(),
   );
   expect(memory.tabs()).toEqual(new Map([["one", "agent:beta"]]));
-  expect(memory.restore("bad", { agentIds: live, tabAgentId: null })).toBe(
+  expect(memory.restore("bad", { agentIds: live, tabContent: null })).toBe(
     null,
   );
   for (const text of ["{", "[]", '{"version":2,"workspaces":{}}']) {
@@ -199,7 +265,7 @@ test("a change of main view alone is written", async () => {
 test("loads a file written before main view with none remembered", async () => {
   const memory = await loadLayoutMemory(storage(savedEntry({})), scheduler());
   expect(memory.mainViews().size).toBe(0);
-  expect(memory.restore("one", { agentIds: live, tabAgentId: null })).toEqual(
+  expect(memory.restore("one", { agentIds: live, tabContent: null })).toEqual(
     twoPanes(),
   );
 });
@@ -210,7 +276,7 @@ test("drops a malformed main view but keeps the layout", async () => {
     scheduler(),
   );
   expect(memory.mainViews().size).toBe(0);
-  expect(memory.restore("one", { agentIds: live, tabAgentId: null })).toEqual(
+  expect(memory.restore("one", { agentIds: live, tabContent: null })).toEqual(
     twoPanes(),
   );
 });

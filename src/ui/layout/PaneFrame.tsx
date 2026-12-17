@@ -22,6 +22,7 @@ export interface PaneFrameProps {
   onCloseTab(tab: WorkspaceTab): void;
   onCreateTab(): void;
   onTabContext(tab: WorkspaceTab, x: number, y: number): void;
+  onClosePane?(): void;
   children: ReactNode;
 }
 /** A split pane: absolutely placed, with its workspace tab strip above a bordered body. */
@@ -54,6 +55,12 @@ export function PaneFrame(props: PaneFrameProps) {
         onClose={props.onCloseTab}
         onCreate={props.onCreateTab}
         onContext={props.onTabContext}
+        {...(props.onClosePane
+          ? {
+              onClosePane: props.onClosePane,
+              closePaneId: `pane-close:${paneId}`,
+            }
+          : {})}
       />
       <box
         id={`pane-body:${paneId}`}

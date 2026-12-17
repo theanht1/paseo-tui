@@ -219,3 +219,29 @@ it("keeps the selected tab in view when the tabs overflow the strip", async () =
     await view.dispose();
   }
 });
+
+it("shows a close-pane button beside + when onClosePane is passed and invokes it on click", async () => {
+  let closedPane = 0;
+  let created = 0;
+  const view = await renderTabs({
+    tabs: [agentTab, terminalTab("t", "Shell")],
+    selected: "agent:a",
+    onCreate: () => {
+      created++;
+    },
+    onClosePane: () => {
+      closedPane++;
+    },
+    closePaneId: "pane-close:1",
+  });
+  try {
+    const button = view.test.renderer.root.findDescendantById("pane-close:1");
+    if (!button) throw Error("Missing close-pane button");
+    expect(button.width).toBe(3);
+    await view.test.mockMouse.click(button.x + 1, button.y);
+    expect(closedPane).toBe(1);
+    expect(created).toBe(0);
+  } finally {
+    await view.dispose();
+  }
+});

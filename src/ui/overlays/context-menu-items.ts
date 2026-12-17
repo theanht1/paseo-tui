@@ -22,6 +22,9 @@ export interface MenuActions {
   /** The tab is a live agent that is not already the workspace's main agent. */
   canMakeMain(tab: WorkspaceTab): boolean;
   makeMain(tab: WorkspaceTab): void;
+  /** Whether splitting panes is allowed (off in main view). */
+  canSplit?(): boolean;
+  split?(tab: WorkspaceTab, direction: "right" | "down"): void;
 }
 
 /** The context menu's rows for a right-clicked target, in display order. */
@@ -38,18 +41,40 @@ export function menuItems(
   };
   if (target.kind === "tab") {
     const { tab } = target;
-    return actions.canMakeMain(tab)
-      ? [
-          rename,
-          {
-            id: "make-main",
-            title: "Make main",
-            shortcut: "m",
-            tone: "normal",
-            run: () => actions.makeMain(tab),
-          },
-        ]
-      : [rename];
+    const splitItems: MenuItem[] =
+      actions.canSplit?.() && actions.split
+        ? [
+            {
+              id: "split-right",
+              title: "Split right",
+              shortcut: "v",
+              tone: "normal",
+              run: () => actions.split?.(tab, "right"),
+            },
+            {
+              id: "split-down",
+              title: "Split down",
+              shortcut: "s",
+              tone: "normal",
+              run: () => actions.split?.(tab, "down"),
+            },
+          ]
+        : [];
+    return [
+      rename,
+      ...splitItems,
+      ...(actions.canMakeMain(tab)
+        ? [
+            {
+              id: "make-main",
+              title: "Make main",
+              shortcut: "m",
+              tone: "normal" as const,
+              run: () => actions.makeMain(tab),
+            },
+          ]
+        : []),
+    ];
   }
   const { workspace } = target;
   const pinned = workspace.pinnedAt != null;

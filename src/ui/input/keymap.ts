@@ -96,6 +96,9 @@ export type Action =
         | "pane.close"
         | "pane.zoom"
         | "pane.numbers"
+        | "pane.splitTerminal"
+        | "pane.splitEditor"
+        | "pane.splitDiff"
         | "search.start"
         | "search.commit"
         | "search.cancel"
@@ -257,12 +260,14 @@ export function dispatch(
     const action =
       key === "w" || key.toLowerCase() === "ctrl-w"
         ? ({ type: "pane.next" } as const)
-        : (bindings.find(
-            (b) =>
-              b.modes.includes("prefix") &&
-              b.action.type === "pane.focus" &&
-              b.keys.split(" / ").includes(key),
-          )?.action ?? null);
+        : key === "q" || key === "c"
+          ? ({ type: "pane.close" } as const)
+          : (bindings.find(
+              (b) =>
+                b.modes.includes("prefix") &&
+                b.action.type === "pane.focus" &&
+                b.keys.split(" / ").includes(key),
+            )?.action ?? null);
     return { mode: normal, action };
   }
   if (mode.kind === "normal" && key.toLowerCase() === "ctrl-w")
@@ -407,10 +412,20 @@ export interface PaletteAction {
   keywords: string[];
 }
 function actionKeywords(action: Action): string[] {
-  return action.type
+  const words = action.type
     .split(".")
     .flatMap((part) => part.split(/(?=[A-Z])/))
     .map((word) => word.toLowerCase());
+  switch (action.type) {
+    case "pane.close":
+      return [...words, "split", "delete", "remove", "unsplit"];
+    case "pane.splitTerminal":
+      return [...words, "shell"];
+    case "pane.splitDiff":
+      return [...words, "changes"];
+    default:
+      return words;
+  }
 }
 /**
  * The keys that run `action` in the effective bindings, e.g. `g d` or `Ctrl-B z`;

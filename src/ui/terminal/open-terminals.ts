@@ -89,6 +89,7 @@ export interface OpenTerminalsContext {
   editors: readonly string[];
   subscribe(listener: () => void): () => void;
   open(tab: WorkspaceTab): void;
+  openInSplit?(tab: Extract<WorkspaceTab, { kind: "terminal" }>): void;
 }
 
 function openRows(context: OpenTerminalsContext) {
@@ -179,4 +180,30 @@ export function openTerminalsCommand(
     action: { type: "terminals.open" },
     run: () => openTerminalsStep(context),
   };
+}
+
+/** Command Center items to open each running terminal, editor or diff tool in a right split. */
+export function openTerminalSplitCommands(
+  context: OpenTerminalsContext,
+): CommandItem[] {
+  const openInSplit = context.openInSplit;
+  if (!openInSplit) return [];
+  return openRows(context).map((row): CommandItem => {
+    const { terminal, workspace } = row;
+    const { group, title, detail, keywords } = rowText(row);
+    return {
+      id: `terminal:${terminal.id}:split`,
+      group,
+      title: `Open ${title} in split right`,
+      subtitle: [...detail, workspace.name, ...workspace.place].join(" · "),
+      keywords: [...keywords, "split", "terminal"],
+      run(): undefined {
+        openInSplit({
+          kind: "terminal",
+          key: `terminal:${terminal.id}`,
+          terminal,
+        });
+      },
+    };
+  });
 }

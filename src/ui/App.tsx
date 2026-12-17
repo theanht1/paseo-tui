@@ -191,16 +191,19 @@ import { createPendingAgents } from "./layout/pending-agents.js";
 import { sidebarWidth as clampSidebarWidth } from "./layout/sidebar-width.js";
 import {
   assign,
-  clearAgent,
-  close,
+  clearFocused,
+  closePane,
   computeRects,
   cycleFocus,
   focusIndex,
   initialLayout,
   type Layout,
   moveFocus,
+  type PaneContent,
   type PaneNode,
+  paneAgentId,
   panes,
+  paneTerminalId,
   split,
   toggleZoom,
 } from "./layout/split-tree.js";
@@ -282,7 +285,6 @@ import {
 import type { NewWorkspaceMemory } from "./workspace/new-workspace-memory.js";
 import { OthersList } from "./workspace/OthersList.js";
 import { canReopen } from "./workspace/reopen.js";
-import { WorkspaceTabs } from "./workspace/WorkspaceTabs.js";
 import type { WorkspaceActions } from "./workspace/workspace-actions.js";
 import type { DirectorySnapshot } from "./workspace/workspace-directory.js";
 import { DEFAULT_EDITOR } from "./workspace/workspace-editor.js";
@@ -542,10 +544,6 @@ export function App({
   const navigationState = useStore(navigation);
   const cursorWorkspace = navigationState.cursorId;
   const activeWorkspace = navigationState.workspaceId;
-  const terminalId =
-    navigationState.tab?.kind === "terminal"
-      ? navigationState.tab.terminal.id
-      : null;
   const [closedTabs, setClosedTabs] = useState<ReadonlySet<string>>(new Set());
   const flat = useMemo(
     () =>
@@ -793,17 +791,6 @@ export function App({
     () => otherTabs(tabs, view.mainAgentId),
     [tabs, view.mainAgentId],
   );
-  /** In main view a terminal runs in the other pane, focused or not, instead of over the whole area. */
-  const otherTerminalId = useMemo(() => {
-    const row = others.find((tab) => tab.key === view.other);
-    return mainOn && row?.kind === "terminal" ? row.terminal.id : null;
-  }, [mainOn, others, view.other]);
-  const shownTerminalId = mainOn ? otherTerminalId : terminalId;
-  const terminalHandle = useMemo(
-    () =>
-      shownTerminalId && terminals ? terminals.ref(shownTerminalId) : null,
-    [shownTerminalId, terminals],
-  );
   // The other pane shows a provider subagent row through its parent; main never shows one.
   useEffect(() => {
     if (!mainOn) return;
@@ -866,8 +853,9 @@ export function App({
     );
   }, [mainWorkspaceId, view, tabs, pending]);
   const current = all.find((p) => p.id === layout.focusedId);
+  const focusedAgentId = paneAgentId(current);
+  const focusedTerminalId = paneTerminalId(current);
   useEffect(() => {
-    const assigned = viewable.find((agent) => agent.id === current?.agentId);
     if (mainOn) {
       // Main view: the selected tab is whatever the focused pane shows, a terminal included.
       const shown = focusedTab(
@@ -877,17 +865,57 @@ export function App({
       );
       if (shown && navigation.getSnapshot().tab?.key !== shown.key)
         navigation.selectTab(shown);
-    } else if (
-      assigned &&
-      workspaces.some((workspace) => workspace.id === assigned.workspaceId) &&
-      navigation.getSnapshot().tab?.kind === "agent" &&
-      navigation.getSnapshot().tab?.key !== `agent:${assigned.id}`
-    )
-      navigation.selectTab({
-        kind: "agent",
-        key: `agent:${assigned.id}`,
-        agent: assigned,
-      });
+    } else if (current) {
+      let shown: WorkspaceTab | undefined;
+      if (current.content.kind === "agent") {
+        const { agentId } = current.content;
+        const provider = providerViews.get(current.id);
+        const subagent =
+          provider && provider.parentAgentId === agentId
+            ? subagentTabs.find(
+                (candidate) =>
+                  candidate.descriptor.parentAgentId ===
+                    provider.parentAgentId &&
+                  candidate.descriptor.id === provider.subagentId,
+              )
+            : undefined;
+        if (
+          subagent &&
+          workspaces.some((workspace) => workspace.id === subagent.workspaceId)
+        )
+          shown = subagent;
+        else {
+          const assigned = viewable.find((agent) => agent.id === agentId);
+          if (
+            assigned &&
+            workspaces.some(
+              (workspace) => workspace.id === assigned.workspaceId,
+            )
+          )
+            shown = {
+              kind: "agent",
+              key: `agent:${assigned.id}`,
+              agent: assigned,
+            };
+        }
+      } else if (current.content.kind === "terminal") {
+        const { terminalId } = current.content;
+        const terminal = visibleTerminals.find(
+          (candidate) => candidate.id === terminalId,
+        );
+        if (
+          terminal &&
+          workspaces.some((workspace) => workspace.id === terminal.workspaceId)
+        )
+          shown = {
+            kind: "terminal",
+            key: `terminal:${terminal.id}`,
+            terminal,
+          };
+      }
+      if (shown && navigation.getSnapshot().tab?.key !== shown.key)
+        navigation.selectTab(shown);
+    }
     const before = navigation.getSnapshot().tab;
     const next = navigation.reconcile(
       workspaces,
@@ -934,6 +962,7 @@ export function App({
     setLayout((previous) =>
       reconcileWorkspaceLayout(previous, {
         agents: viewable,
+        terminals: visibleTerminals,
         // Main view places tabs itself: the main pane only ever shows main.
         tab: view.on ? null : next.tab,
         // Archived views stay put like pending agents, even if their workspace went away.
@@ -951,7 +980,8 @@ export function App({
     archivedViews,
     visibleTerminals,
     subagentTabs,
-    current?.agentId,
+    current,
+    providerViews,
     view.on,
     mainOn,
     view,
@@ -1001,18 +1031,24 @@ export function App({
       return;
     }
     const tab = navigation.getSnapshot().tab;
-    const tabAgentId = tab?.kind === "agent" ? tab.agent.id : null;
+    const tabContent: PaneContent | null =
+      tab?.kind === "agent"
+        ? { kind: "agent", agentId: tab.agent.id }
+        : tab?.kind === "terminal"
+          ? { kind: "terminal", terminalId: tab.terminal.id }
+          : null;
     // Splits parked under main view stay untouched: the opened tab shows in main view instead.
     const restored =
       layouts?.restore(openWorkspaceId, {
         agentIds: new Set(flat.map((agent) => agent.id)),
-        tabAgentId: entering ? null : tabAgentId,
+        terminalIds: new Set(visibleTerminals.map((terminal) => terminal.id)),
+        tabContent: entering ? null : tabContent,
       }) ?? null;
     // Nothing remembered: the splits carry over, showing the tab just opened.
     const base =
       restored ??
-      (!entering && tabAgentId && leaving !== layout
-        ? assign(leaving, tabAgentId)
+      (!entering && tabContent && leaving !== layout
+        ? assign(leaving, tabContent)
         : leaving);
     if (restored) setProviderViews(new Map());
     if (!entering) {
@@ -1036,15 +1072,17 @@ export function App({
     openTabKey,
     layout,
     flat,
+    visibleTerminals,
     mainViews,
     mainWorkspaceId,
     view,
     tabs,
     pending,
   ]);
-  const timeline = current
-    ? (stores.get(`${current.id}:${current.agentId}`) ?? null)
-    : null;
+  const timeline =
+    current && focusedAgentId
+      ? (stores.get(`${current.id}:${focusedAgentId}`) ?? null)
+      : null;
   const clearAttentionRef = useRef(clearAttention);
   clearAttentionRef.current = clearAttention;
   const attention = useMemo(
@@ -1053,17 +1091,20 @@ export function App({
   );
   const acknowledged = useStore(attention);
   const viewedAgent =
-    terminalId || focus.pane === "list"
+    focus.pane === "list"
       ? undefined
-      : flat.find((agent) => agent.id === current?.agentId);
+      : flat.find((agent) => agent.id === focusedAgentId);
   useEffect(() => {
     attention.view(viewedAgent ?? null);
   }, [attention, viewedAgent]);
   const terminalAttention = useMemo(() => createTerminalAttention(), []);
   const viewedTerminals = useStore(terminalAttention);
-  const viewedTerminal = directoryState.terminals.find(
-    (terminal) => terminal.id === terminalId,
-  );
+  const viewedTerminal =
+    focus.pane === "list"
+      ? undefined
+      : directoryState.terminals.find(
+          (terminal) => terminal.id === focusedTerminalId,
+        );
   useEffect(() => {
     if (viewedTerminal)
       terminalAttention.view({
@@ -1140,7 +1181,7 @@ export function App({
       return next;
     });
   }
-  function open(agent: PaseoAgent) {
+  function open(agent: PaseoAgent, targetPaneId = layout.focusedId) {
     const tab: WorkspaceTab = {
       kind: "agent",
       key: `agent:${agent.id}`,
@@ -1156,20 +1197,20 @@ export function App({
         ? MAIN_PANE
         : target?.pane === "other"
           ? OTHER_PANE
-          : layout.focusedId;
+          : targetPaneId;
     const showing = all.find((pane) => pane.id === paneId);
     clearProviderView(paneId);
     navigation.selectTab(tab);
     if (target?.pane === "main") showMainView(view, MAIN_PANE);
     else if (target?.pane === "other") showMainView(target.view, OTHER_PANE);
-    else setLayout((l) => assign(l, agent.id));
+    else setLayout((l) => assign(l, { kind: "agent", agentId: agent.id }));
     setFocus({
       pane:
         mode.kind === "palette" && returnMode.current.kind === "insert"
           ? "prompt"
           : "timeline",
     });
-    if (showing?.agentId === agent.id) {
+    if (paneAgentId(showing) === agent.id) {
       timelines.reopen(agent.id);
       const request = stores.get(`${paneId}:${agent.id}`)?.getSnapshot()
         .pendingPermissions[0];
@@ -1276,25 +1317,29 @@ export function App({
       }),
     );
   }
-  /** The tab a pane shows: its provider subagent's while one is open, else its agent's. */
+  /** The tab a pane shows: its terminal, its provider subagent, or its agent. */
   function paneTabKey(pane: PaneNode | undefined): string | null {
-    if (!pane?.agentId) return null;
+    if (!pane) return null;
+    if (pane.content.kind === "terminal")
+      return `terminal:${pane.content.terminalId}`;
+    if (pane.content.kind === "empty") return null;
     const view = providerViews.get(pane.id);
-    return view && view.parentAgentId === pane.agentId
+    return view && view.parentAgentId === pane.content.agentId
       ? `subagent:${view.parentAgentId}:${view.subagentId}`
-      : `agent:${pane.agentId}`;
+      : `agent:${pane.content.agentId}`;
   }
-  const tabKey = terminalId ? `terminal:${terminalId}` : paneTabKey(current);
-  function openTab(tab: WorkspaceTab) {
-    if (tab.kind === "agent") open(tab.agent);
+  const tabKey = paneTabKey(current);
+  function openTab(tab: WorkspaceTab, targetPaneId = layout.focusedId) {
+    if (tab.kind === "agent") open(tab.agent, targetPaneId);
     else if (tab.kind === "subagent") {
       const { parentAgentId, id } = tab.descriptor;
       const inMainView = mainOn && tab.workspaceId === mainWorkspaceId;
       navigation.selectTab(tab);
       if (inMainView) showMainView({ ...view, other: tab.key }, OTHER_PANE);
-      else setLayout((l) => assign(l, parentAgentId));
+      else
+        setLayout((l) => assign(l, { kind: "agent", agentId: parentAgentId }));
       setProviderViews((previous) =>
-        new Map(previous).set(inMainView ? OTHER_PANE : layout.focusedId, {
+        new Map(previous).set(inMainView ? OTHER_PANE : targetPaneId, {
           parentAgentId,
           subagentId: id,
         }),
@@ -1302,9 +1347,14 @@ export function App({
       setFocus({ pane: "timeline" });
     } else {
       navigation.selectTab(tab);
-      // In main view a terminal runs in the other pane; elsewhere it takes the area.
       if (mainOn && tab.terminal.workspaceId === mainWorkspaceId)
         showMainView({ ...view, other: tab.key }, OTHER_PANE);
+      else {
+        clearProviderView(targetPaneId);
+        setLayout((l) =>
+          assign(l, { kind: "terminal", terminalId: tab.terminal.id }),
+        );
+      }
       setFocus({ pane: "timeline" });
     }
   }
@@ -1317,8 +1367,77 @@ export function App({
       archivedList,
     );
     if (tab) openTab(tab);
-    else
-      setLayout((l) => (current?.agentId ? clearAgent(l, current.agentId) : l));
+    else setLayout(clearFocused);
+  }
+  function splitFocused(direction: "right" | "down") {
+    if (mainOn) {
+      refuseMainViewLayoutChange();
+      return;
+    }
+    const from = layout.focusedId;
+    const next = split(layout, direction);
+    setLayout(next);
+    const view = providerViews.get(from);
+    if (view)
+      setProviderViews((previous) =>
+        new Map(previous).set(next.focusedId, view),
+      );
+    setFocus({ pane: "timeline" });
+  }
+  function splitTab(tab: WorkspaceTab, direction: "right" | "down") {
+    if (mainOn) {
+      refuseMainViewLayoutChange();
+      return;
+    }
+    const next = split(layout, direction);
+    const targetId = next.focusedId;
+    if (tab.kind === "agent") {
+      setLayout(assign(next, { kind: "agent", agentId: tab.agent.id }));
+      clearProviderView(targetId);
+    } else if (tab.kind === "terminal") {
+      setLayout(
+        assign(next, { kind: "terminal", terminalId: tab.terminal.id }),
+      );
+      clearProviderView(targetId);
+    } else {
+      setLayout(
+        assign(next, {
+          kind: "agent",
+          agentId: tab.descriptor.parentAgentId,
+        }),
+      );
+      setProviderViews((previous) =>
+        new Map(previous).set(targetId, {
+          parentAgentId: tab.descriptor.parentAgentId,
+          subagentId: tab.descriptor.id,
+        }),
+      );
+    }
+    navigation.selectTab(tab);
+    setFocus({ pane: "timeline" });
+  }
+  function closeSplit(paneId: string) {
+    if (mainOn) {
+      refuseMainViewLayoutChange();
+      return;
+    }
+    setLayout((l) => closePane(l, paneId));
+    clearProviderView(paneId);
+    if (paneId === layout.focusedId) {
+      setMode({ kind: "normal", pending: "" });
+      setFocus({ pane: "timeline" });
+    }
+  }
+  function splitAndRun(run: () => void) {
+    if (mainOn) {
+      refuseMainViewLayoutChange();
+      return;
+    }
+    if (!workspaces.some((workspace) => workspace.id === activeWorkspaceId))
+      return;
+    setLayout((l) => split(l, "right"));
+    setFocus({ pane: "timeline" });
+    run();
   }
   useEffect(() => {
     if (openWorkspaceId) layouts?.recordOpen(openWorkspaceId);
@@ -1389,8 +1508,10 @@ export function App({
   const [subagentPopup, setSubagentPopup] = useState<string | null>(null);
   /** The provider subagent a pane shows instead of its agent, while still valid. */
   function providerView(pane: PaneNode): ProviderSubagent | null {
+    const agentId = paneAgentId(pane);
+    if (!agentId) return null;
     const view = providerViews.get(pane.id);
-    if (!view || view.parentAgentId !== pane.agentId) return null;
+    if (!view || view.parentAgentId !== agentId) return null;
     return (
       descriptors.find(
         (descriptor) =>
@@ -1400,9 +1521,11 @@ export function App({
     );
   }
   function subagentsFor(pane: PaneNode): PaneSubagents | null {
+    const agentId = paneAgentId(pane);
+    if (!agentId) return null;
     const descriptor = providerView(pane);
     return paneSubagents(
-      flat.find((agent) => agent.id === pane.agentId),
+      flat.find((agent) => agent.id === agentId),
       descriptor
         ? { parentAgentId: descriptor.parentAgentId, subagentId: descriptor.id }
         : null,
@@ -1427,8 +1550,10 @@ export function App({
   useEffect(() => () => subagentTimelines?.close(), [subagentTimelines]);
   useEffect(() => {
     if (!subagents) return;
-    for (const pane of panes(layout))
-      if (pane.agentId) subagents.track(pane.agentId);
+    for (const pane of panes(layout)) {
+      const agentId = paneAgentId(pane);
+      if (agentId) subagents.track(agentId);
+    }
   }, [subagents, layout]);
   function openSubagents(index: number, paneId: string) {
     if (paneId !== layout.focusedId) setLayout((l) => focusIndex(l, index));
@@ -1444,7 +1569,7 @@ export function App({
       clearProviderView(paneId);
       if (!agent) return;
       // In main view the parent may be main itself: route it like any opened tab.
-      if (mainOn || agent.id !== pane?.agentId) open(agent);
+      if (mainOn || agent.id !== paneAgentId(pane)) open(agent, paneId);
       else
         navigation.selectTab({
           kind: "agent",
@@ -1471,15 +1596,15 @@ export function App({
           ? previous
           : [...previous, tab],
       );
-      openTab(tab);
+      openTab(tab, paneId);
     }
     setFocus({ pane: "timeline" });
   }
-  /** A pane's strip lists the tabs of its agent's workspace (the active one when empty). */
-  function paneTabs(agent: PaseoAgent | undefined) {
-    return agent?.workspaceId && agent.workspaceId !== activeWorkspaceId
+  /** A pane's strip lists the tabs of its content's workspace (the active one when empty). */
+  function paneTabs(workspaceId: string | null | undefined) {
+    return workspaceId && workspaceId !== activeWorkspaceId
       ? workspaceTabs(
-          agent.workspaceId,
+          workspaceId,
           flat,
           visibleTerminals,
           subagentTabs,
@@ -1561,10 +1686,15 @@ export function App({
       if (result.tab && result.file)
         editorFiles.current.set(result.tab.key, result.file);
       if (result.tab?.kind === "terminal" && result.input) {
+        const openedTerminalId = result.tab.terminal.id;
         editorTabs.current.add(result.tab.key);
         navigation.selectTab(result.tab, tabKey ?? undefined);
         if (mainOn && result.tab.terminal.workspaceId === mainWorkspaceId)
           showMainView({ ...view, other: result.tab.key }, OTHER_PANE);
+        else
+          setLayout((l) =>
+            assign(l, { kind: "terminal", terminalId: openedTerminalId }),
+          );
         setFocus({ pane: "prompt" });
         // Closing the Command Center restores this mode.
         returnMode.current = { kind: "insert" };
@@ -1768,13 +1898,13 @@ export function App({
         setMode({ kind: "normal", pending: "" });
         break;
       case "copy.start":
-        if (terminalId || !timeline) {
+        if (!timeline) {
           returnMode.current = { kind: "normal", pending: "" };
           setMode({ kind: "normal", pending: "" });
         } else controls.current.get(layout.focusedId)?.act(action);
         break;
       case "prompt.edit":
-        if (terminalId || !timeline || !canEditPrompt) break;
+        if (!timeline || !canEditPrompt) break;
         returnMode.current = { kind: "insert" };
         if (mode.kind !== "palette") setMode({ kind: "insert" });
         setFocus({ pane: "prompt" });
@@ -1785,7 +1915,7 @@ export function App({
         setMode({ kind: "normal", pending: "" });
         break;
       case "hint.start":
-        if (terminalId || !timeline) {
+        if (!timeline) {
           returnMode.current = { kind: "normal", pending: "" };
           setMode({ kind: "normal", pending: "" });
         } else controls.current.get(layout.focusedId)?.act(action);
@@ -1895,7 +2025,7 @@ export function App({
       case "attention.next": {
         const agent = nextAttention(
           waiting.map((entry) => entry.agent),
-          terminalId ? null : (current?.agentId ?? null),
+          focusedAgentId,
         );
         if (agent) open(agent);
         break;
@@ -1992,7 +2122,7 @@ export function App({
         );
         break;
       case "insert":
-        if (timeline || terminalId) setFocus({ pane: "prompt" });
+        if (timeline || focusedTerminalId) setFocus({ pane: "prompt" });
         break;
       case "history.open":
         if (!history || mode.kind === "palette") break;
@@ -2018,8 +2148,7 @@ export function App({
         if (focusedArchived) unarchive(focusedArchived);
         break;
       case "prompts.open": {
-        if (mode.kind === "palette" || terminalId || !timeline || !focusedAgent)
-          break;
+        if (mode.kind === "palette" || !timeline || !focusedAgent) break;
         const focusedPane = all.find((pane) => pane.id === layout.focusedId);
         if (focusedPane && providerView(focusedPane)) {
           setNotice({ text: "Open the parent agent to browse its prompts" });
@@ -2042,7 +2171,7 @@ export function App({
         break;
       }
       case "agent.clear": {
-        if (mode.kind === "palette" || terminalId || !timeline) break;
+        if (mode.kind === "palette" || !timeline) break;
         const focusedPane = all.find((pane) => pane.id === layout.focusedId);
         if (focusedPane && providerView(focusedPane)) {
           setNotice({ text: "Open the parent agent to clear its session" });
@@ -2075,7 +2204,7 @@ export function App({
         break;
       }
       case "queue.edit":
-        if (terminalId || !timeline) break;
+        if (!timeline) break;
         // The queued text lands in the prompt, so editing continues there.
         if (mode.kind === "palette") returnMode.current = { kind: "insert" };
         else setMode({ kind: "insert" });
@@ -2129,20 +2258,22 @@ export function App({
         break;
       }
       case "pane.split":
-        if (mainOn) {
-          refuseMainViewLayoutChange();
-          break;
-        }
-        setLayout((l) => split(l, action.direction));
-        setFocus({ pane: "timeline" });
+        splitFocused(action.direction);
         break;
       case "pane.close":
-        if (mainOn) {
-          refuseMainViewLayoutChange();
-          break;
-        }
-        setLayout(close);
-        setFocus({ pane: "timeline" });
+        closeSplit(layout.focusedId);
+        break;
+      case "pane.splitTerminal":
+        setHelp(false);
+        splitAndRun(() => manager.createTerminalTab());
+        break;
+      case "pane.splitEditor":
+        setHelp(false);
+        splitAndRun(() => manager.openEditor(editor, visibleTerminals));
+        break;
+      case "pane.splitDiff":
+        setHelp(false);
+        splitAndRun(() => manager.openDiffTool(diffTool, visibleTerminals));
         break;
       case "pane.next": {
         if (mainOn) {
@@ -2210,7 +2341,9 @@ export function App({
   }));
   const focusedWorkspaceId =
     activeWorkspaceId ??
-    flat.find((agent) => agent.id === current?.agentId)?.workspaceId;
+    flat.find((agent) => agent.id === focusedAgentId)?.workspaceId ??
+    visibleTerminals.find((terminal) => terminal.id === focusedTerminalId)
+      ?.workspaceId;
   const createAgent: CreateDeps | undefined =
     catalog && management
       ? {
@@ -2240,9 +2373,7 @@ export function App({
           },
         }
       : undefined;
-  const focusedAgent = terminalId
-    ? undefined
-    : viewable.find((a) => a.id === current?.agentId);
+  const focusedAgent = viewable.find((a) => a.id === focusedAgentId);
   const focusedArchived =
     focusedAgent?.archivedAt != null ? focusedAgent : undefined;
   const [clearable, setClearable] = useState<ReadonlySet<string>>(new Set());
@@ -2376,8 +2507,8 @@ export function App({
     };
   }
   /** The open list outlives this render, so it reads the directory and opens through refs. */
-  const terminalTabs = useRef({ isTerminalTab, openTab });
-  terminalTabs.current = { isTerminalTab, openTab };
+  const terminalTabs = useRef({ isTerminalTab, openTab, splitTab });
+  terminalTabs.current = { isTerminalTab, openTab, splitTab };
   function openTerminalsContext(): OpenTerminalsContext {
     return {
       terminals: () =>
@@ -2409,6 +2540,10 @@ export function App({
         returnMode.current = { kind: "normal", pending: "" };
         terminalTabs.current.openTab(tab);
       },
+      openInSplit(tab) {
+        returnMode.current = { kind: "normal", pending: "" };
+        terminalTabs.current.splitTab(tab, "right");
+      },
     };
   }
   function manageCommands(): ManageCommands {
@@ -2435,8 +2570,8 @@ export function App({
       workspace: workspace
         ? (workspace.workspaceDirectory ?? workspace.projectRootPath)
         : null,
-      file: terminalId
-        ? (editorFiles.current.get(`terminal:${terminalId}`) ?? null)
+      file: focusedTerminalId
+        ? (editorFiles.current.get(`terminal:${focusedTerminalId}`) ?? null)
         : null,
       copy,
     };
@@ -2562,11 +2697,10 @@ export function App({
       waiting,
       workspaces,
       focusedAgent,
-      focusedStore: terminalId ? null : timeline,
-      queued:
-        focusedAgent && !terminalId
-          ? queues.forAgent(focusedAgent).getSnapshot().items.length
-          : 0,
+      focusedStore: timeline,
+      queued: focusedAgent
+        ? queues.forAgent(focusedAgent).getSnapshot().items.length
+        : 0,
       models: catalog?.models,
       prefixLabel: prefixLabel(prefix),
       bindings,
@@ -2636,11 +2770,11 @@ export function App({
     help || preview !== null || managementState.overlay.kind !== "closed";
   /** The prompt editor in the focused pane, when it shows its agent's own chat. */
   const focusedPaneEditor =
-    current?.agentId && !providerView(current)
-      ? (paneEditors.get(current.agentId) ?? null)
+    focusedAgentId && current && !providerView(current)
+      ? (paneEditors.get(focusedAgentId) ?? null)
       : null;
   const terminalInput =
-    (terminalId !== null || focusedPaneEditor !== null) &&
+    (focusedTerminalId !== null || focusedPaneEditor !== null) &&
     focus.pane === "prompt" &&
     mode.kind === "insert" &&
     !blocked;
@@ -2809,26 +2943,40 @@ export function App({
       />
     );
   }
-  /** A terminal tab covers the whole pane area, except in main view where it runs in the other pane. */
-  const terminalFull = terminalId !== null && !mainOn;
-  /** The shown terminal; `active` when the surface it is drawn in has focus. */
-  function terminalBody(active: boolean) {
-    if (!terminalHandle || !terminalStream) return null;
-    if (hostOffline(activeWorkspaceId))
+  /** A terminal pane's body; `active` when the pane has focus. */
+  function terminalBody(
+    paneId: string,
+    termId: string,
+    terminal: PaseoTerminal | undefined,
+    focusedPane: boolean,
+    active: boolean,
+    focusPane: () => void,
+  ) {
+    if (!terminals || !terminalStream) return null;
+    if (hostOffline(terminal?.workspaceId ?? activeWorkspaceId))
       return <text fg={foregroundProp(theme.muted)}>{HOST_OFFLINE}</text>;
+    const handle = terminals.ref(termId);
     return (
       <TerminalPane
-        key={terminalHandle.id}
-        terminal={terminalHandle}
+        key={termId}
+        terminal={handle}
         stream={terminalStream}
+        surfaceId={
+          focusedPane ? "terminal-surface" : `terminal-surface:${paneId}`
+        }
         paneFocused={active}
         onFocus={() => {
           if (mainOn) focusMainRegion("other");
-          else if (focus.pane === "list") setFocus({ pane: "timeline" });
+          else {
+            if (!focusedPane) {
+              focusPane();
+              setFocus({ pane: "timeline" });
+            } else if (focus.pane === "list") setFocus({ pane: "timeline" });
+          }
         }}
         onExit={() => {
           // Close now; the daemon's terminal list drops it a moment later.
-          const key = `terminal:${terminalHandle.id}`;
+          const key = `terminal:${termId}`;
           setClosedTabs((previous) => new Set([...previous, key]));
           void refresh?.();
         }}
@@ -2939,24 +3087,6 @@ export function App({
                 height={area.height}
                 flexDirection="column"
               >
-                {terminalFull ? (
-                  <WorkspaceTabs
-                    id="pane-tabs:terminal"
-                    width={area.width}
-                    tabs={tabs}
-                    indicators={tabIndicators}
-                    selected={tabKey}
-                    onSelect={openTab}
-                    onClose={(tab) => manager.closeTab(tab)}
-                    onCreate={() => act({ type: "tab.create" })}
-                    onContext={(tab, x, y) =>
-                      manager.menu({ kind: "tab", tab }, x, y)
-                    }
-                  />
-                ) : null}
-                {terminalFull
-                  ? terminalBody(focus.pane !== "list" && !overlayOpen)
-                  : null}
                 {mainRects?.list && !layout.zoomedId ? (
                   <OthersList
                     rect={mainRects.list}
@@ -3010,224 +3140,219 @@ export function App({
                       ) : null;
                     })
                   : null}
-                {terminalFull
-                  ? null
-                  : all.map((pane, index) => {
-                      const rect =
-                        layout.zoomedId === pane.id ? area : rects.get(pane.id);
-                      if (!rect) return null;
-                      const agent = viewable.find((a) => a.id === pane.agentId);
-                      const store = stores.get(`${pane.id}:${pane.agentId}`);
-                      const focusedPane = pane.id === layout.focusedId;
-                      const provider = providerView(pane);
-                      const paneView = subagentsFor(pane);
-                      const paneActive =
-                        focusedPane && focus.pane !== "list" && !overlayOpen;
-                      function focusPane() {
-                        if (!focusedPane)
-                          setLayout((l) => focusIndex(l, index));
+                {all.map((pane, index) => {
+                  const rect =
+                    layout.zoomedId === pane.id ? area : rects.get(pane.id);
+                  if (!rect) return null;
+                  const paneAgent = paneAgentId(pane);
+                  const paneTerm = paneTerminalId(pane);
+                  const agent = paneAgent
+                    ? viewable.find((a) => a.id === paneAgent)
+                    : undefined;
+                  const terminal = paneTerm
+                    ? visibleTerminals.find((t) => t.id === paneTerm)
+                    : undefined;
+                  const store = paneAgent
+                    ? stores.get(`${pane.id}:${paneAgent}`)
+                    : undefined;
+                  const focusedPane = pane.id === layout.focusedId;
+                  const provider = providerView(pane);
+                  const paneView = subagentsFor(pane);
+                  const paneActive =
+                    focusedPane && focus.pane !== "list" && !overlayOpen;
+                  function focusPane() {
+                    if (!focusedPane) setLayout((l) => focusIndex(l, index));
+                  }
+                  return (
+                    <PaneFrame
+                      key={pane.id}
+                      paneId={pane.id}
+                      rect={rect}
+                      visible={!layout.zoomedId || layout.zoomedId === pane.id}
+                      focusedPane={focusedPane}
+                      active={paneActive}
+                      number={numbers ? index : null}
+                      tabs={
+                        mainOn
+                          ? paneStrip(
+                              view,
+                              tabs,
+                              pane.id === MAIN_PANE ? "main" : "other",
+                            )
+                          : paneTabs(
+                              agent?.workspaceId ?? terminal?.workspaceId,
+                            )
                       }
-                      return (
-                        <PaneFrame
-                          key={pane.id}
-                          paneId={pane.id}
-                          rect={rect}
-                          visible={
-                            !layout.zoomedId || layout.zoomedId === pane.id
-                          }
-                          focusedPane={focusedPane}
-                          active={paneActive}
-                          number={numbers ? index : null}
-                          tabs={
-                            mainOn
-                              ? paneStrip(
-                                  view,
-                                  tabs,
-                                  pane.id === MAIN_PANE ? "main" : "other",
+                      indicators={tabIndicators}
+                      selectedTab={paneTabKey(pane)}
+                      onMouseDown={() => {
+                        if (!focusedPane) {
+                          focusPane();
+                          setFocus({ pane: "timeline" });
+                        } else if (focus.pane === "list")
+                          setFocus({ pane: "timeline" });
+                      }}
+                      onSelectTab={(tab) => {
+                        focusPane();
+                        openTab(tab, pane.id);
+                      }}
+                      onCloseTab={(tab) => manager.closeTab(tab)}
+                      onCreateTab={() => {
+                        focusPane();
+                        act({ type: "tab.create" });
+                      }}
+                      onTabContext={(tab, x, y) =>
+                        manager.menu({ kind: "tab", tab }, x, y)
+                      }
+                      {...(!mainOn && all.length > 1
+                        ? { onClosePane: () => closeSplit(pane.id) }
+                        : {})}
+                    >
+                      {paneTerm !== null ? (
+                        terminalBody(
+                          pane.id,
+                          paneTerm,
+                          terminal,
+                          focusedPane,
+                          paneActive,
+                          focusPane,
+                        )
+                      ) : provider && subagentTimelines ? (
+                        <box flexDirection="column" flexGrow={1} minHeight={0}>
+                          <TimelineView
+                            key={`subagent:${provider.id}`}
+                            store={subagentTimelines.get(provider)}
+                            agent={providerHeader(provider, agent?.cwd ?? "")}
+                            paneFocused={paneActive}
+                            focused={
+                              paneActive &&
+                              focus.pane === "timeline" &&
+                              mode.kind === "normal"
+                            }
+                            controls={(value) => {
+                              if (value) controls.current.set(pane.id, value);
+                              else controls.current.delete(pane.id);
+                            }}
+                            copying={paneActive && mode.kind === "copy"}
+                            hinting={paneActive && mode.kind === "hint"}
+                            onHintDone={() =>
+                              setMode({ kind: "normal", pending: "" })
+                            }
+                            onCopy={(effect) => {
+                              setMode({ kind: "normal", pending: "" });
+                              if (effect.kind === "yank")
+                                copyRef.current(effect.text);
+                            }}
+                            onSearchStatus={(status) =>
+                              setSearchStatuses((previous) =>
+                                previous.get(pane.id) === status
+                                  ? previous
+                                  : new Map(previous).set(pane.id, status),
+                              )
+                            }
+                          />
+                          {paneView ? (
+                            <SubagentPill
+                              view={paneView}
+                              onOpen={() => openSubagents(index, pane.id)}
+                            />
+                          ) : null}
+                        </box>
+                      ) : agent && hostOffline(agent.workspaceId) ? (
+                        <text fg={foregroundProp(theme.muted)}>
+                          {HOST_OFFLINE}
+                        </text>
+                      ) : agent && store ? (
+                        <>
+                          <box
+                            flexDirection="column"
+                            flexGrow={1}
+                            minHeight={0}
+                            visible={!paneEditors.has(agent.id)}
+                          >
+                            <AgentPane
+                              subagents={paneView}
+                              onOpenSubagents={() =>
+                                openSubagents(index, pane.id)
+                              }
+                              key={`${agent.id}`}
+                              store={store}
+                              agent={agent}
+                              focused={
+                                focusedPane &&
+                                focus.pane !== "list" &&
+                                !blocked &&
+                                (mode.kind !== "palette" ||
+                                  returnMode.current.kind === "insert")
+                              }
+                              focus={focus}
+                              mode={
+                                mode.kind === "palette"
+                                  ? returnMode.current
+                                  : mode
+                              }
+                              setFocus={setFocus}
+                              setMode={setMode}
+                              height={rect.height - 3}
+                              width={rect.width - 2}
+                              prefix={prefix}
+                              controls={(value) => {
+                                if (value) controls.current.set(pane.id, value);
+                                else controls.current.delete(pane.id);
+                              }}
+                              drafts={drafts}
+                              completions={commandPort}
+                              editPrompt={
+                                canEditPrompt
+                                  ? editPromptInPane(agent)
+                                  : undefined
+                              }
+                              editRequest={
+                                pane.id === layout.focusedId ? promptEdit : 0
+                              }
+                              onCopy={(effect) => {
+                                setMode({ kind: "normal", pending: "" });
+                                if (effect.kind === "yank")
+                                  copyRef.current(effect.text);
+                              }}
+                              onSearchStatus={(status) =>
+                                setSearchStatuses((previous) =>
+                                  previous.get(pane.id) === status
+                                    ? previous
+                                    : new Map(previous).set(pane.id, status),
                                 )
-                              : paneTabs(agent)
-                          }
-                          indicators={tabIndicators}
-                          selectedTab={paneTabKey(pane)}
-                          onMouseDown={() => {
-                            if (!focusedPane) {
-                              focusPane();
-                              setFocus({ pane: "timeline" });
-                            } else if (focus.pane === "list")
-                              setFocus({ pane: "timeline" });
-                          }}
-                          onSelectTab={(tab) => {
-                            focusPane();
-                            openTab(tab);
-                          }}
-                          onCloseTab={(tab) => manager.closeTab(tab)}
-                          onCreateTab={() => {
-                            focusPane();
-                            act({ type: "tab.create" });
-                          }}
-                          onTabContext={(tab, x, y) =>
-                            manager.menu({ kind: "tab", tab }, x, y)
-                          }
-                        >
-                          {mainOn &&
-                          pane.id === OTHER_PANE &&
-                          otherTerminalId ? (
-                            terminalBody(paneActive)
-                          ) : provider && subagentTimelines ? (
-                            <box
-                              flexDirection="column"
-                              flexGrow={1}
-                              minHeight={0}
-                            >
-                              <TimelineView
-                                key={`subagent:${provider.id}`}
-                                store={subagentTimelines.get(provider)}
-                                agent={providerHeader(
-                                  provider,
-                                  agent?.cwd ?? "",
-                                )}
-                                paneFocused={paneActive}
-                                focused={
-                                  paneActive &&
-                                  focus.pane === "timeline" &&
-                                  mode.kind === "normal"
-                                }
-                                controls={(value) => {
-                                  if (value)
-                                    controls.current.set(pane.id, value);
-                                  else controls.current.delete(pane.id);
-                                }}
-                                copying={paneActive && mode.kind === "copy"}
-                                hinting={paneActive && mode.kind === "hint"}
-                                onHintDone={() =>
-                                  setMode({ kind: "normal", pending: "" })
-                                }
-                                onCopy={(effect) => {
-                                  setMode({ kind: "normal", pending: "" });
-                                  if (effect.kind === "yank")
-                                    copyRef.current(effect.text);
-                                }}
-                                onSearchStatus={(status) =>
-                                  setSearchStatuses((previous) =>
-                                    previous.get(pane.id) === status
-                                      ? previous
-                                      : new Map(previous).set(pane.id, status),
-                                  )
-                                }
-                              />
-                              {paneView ? (
-                                <SubagentPill
-                                  view={paneView}
-                                  onOpen={() => openSubagents(index, pane.id)}
-                                />
-                              ) : null}
-                            </box>
-                          ) : agent && hostOffline(agent.workspaceId) ? (
-                            <text fg={foregroundProp(theme.muted)}>
-                              {HOST_OFFLINE}
-                            </text>
-                          ) : agent && store ? (
-                            <>
-                              <box
-                                flexDirection="column"
-                                flexGrow={1}
-                                minHeight={0}
-                                visible={!paneEditors.has(agent.id)}
-                              >
-                                <AgentPane
-                                  subagents={paneView}
-                                  onOpenSubagents={() =>
-                                    openSubagents(index, pane.id)
-                                  }
-                                  key={`${agent.id}`}
-                                  store={store}
-                                  agent={agent}
-                                  focused={
-                                    focusedPane &&
-                                    focus.pane !== "list" &&
-                                    !blocked &&
-                                    (mode.kind !== "palette" ||
-                                      returnMode.current.kind === "insert")
-                                  }
-                                  focus={focus}
-                                  mode={
-                                    mode.kind === "palette"
-                                      ? returnMode.current
-                                      : mode
-                                  }
-                                  setFocus={setFocus}
-                                  setMode={setMode}
-                                  height={rect.height - 3}
-                                  width={rect.width - 2}
-                                  prefix={prefix}
-                                  controls={(value) => {
-                                    if (value)
-                                      controls.current.set(pane.id, value);
-                                    else controls.current.delete(pane.id);
-                                  }}
-                                  drafts={drafts}
-                                  completions={commandPort}
-                                  editPrompt={
-                                    canEditPrompt
-                                      ? editPromptInPane(agent)
-                                      : undefined
-                                  }
-                                  editRequest={
-                                    pane.id === layout.focusedId
-                                      ? promptEdit
-                                      : 0
-                                  }
-                                  onCopy={(effect) => {
-                                    setMode({ kind: "normal", pending: "" });
-                                    if (effect.kind === "yank")
-                                      copyRef.current(effect.text);
-                                  }}
-                                  onSearchStatus={(status) =>
-                                    setSearchStatuses((previous) =>
-                                      previous.get(pane.id) === status
-                                        ? previous
-                                        : new Map(previous).set(
-                                            pane.id,
-                                            status,
-                                          ),
-                                    )
-                                  }
-                                  unarchive={unarchiving.get(agent.id)}
-                                  archivedWorkspace={sessionWorkspaces.get(
-                                    agent.id,
-                                  )}
-                                  onUnarchive={() => unarchive(agent)}
-                                  queue={queues.forAgent(agent)}
-                                  shortcut={shortcut}
-                                  stopShortcut={
-                                    shortcut({ type: "stop" }) ?? "the stop key"
-                                  }
-                                />
-                              </box>
-                              {promptEditorBody(
+                              }
+                              unarchive={unarchiving.get(agent.id)}
+                              archivedWorkspace={sessionWorkspaces.get(
                                 agent.id,
-                                paneActive,
-                                focusPane,
                               )}
-                            </>
-                          ) : (
-                            <text fg={foregroundProp(theme.fg)}>
-                              {(mainOn && pane.id === OTHER_PANE
-                                ? otherPaneHint(
-                                    view,
-                                    tabs,
-                                    shortcut({ type: "tab.create" }) ??
-                                      "Ctrl-K",
-                                  )
-                                : null) ??
-                                (pane.agentId
-                                  ? "Loading…"
-                                  : "No agent. Pick one in the sidebar (Tab) or Ctrl-K.")}
-                            </text>
-                          )}
-                        </PaneFrame>
-                      );
-                    })}
+                              onUnarchive={() => unarchive(agent)}
+                              queue={queues.forAgent(agent)}
+                              shortcut={shortcut}
+                              stopShortcut={
+                                shortcut({ type: "stop" }) ?? "the stop key"
+                              }
+                            />
+                          </box>
+                          {promptEditorBody(agent.id, paneActive, focusPane)}
+                        </>
+                      ) : (
+                        <text fg={foregroundProp(theme.fg)}>
+                          {(mainOn && pane.id === OTHER_PANE
+                            ? otherPaneHint(
+                                view,
+                                tabs,
+                                shortcut({ type: "tab.create" }) ?? "Ctrl-K",
+                              )
+                            : null) ??
+                            (paneAgent
+                              ? "Loading…"
+                              : "No agent. Pick one in the sidebar (Tab) or Ctrl-K.")}
+                        </text>
+                      )}
+                    </PaneFrame>
+                  );
+                })}
               </box>
             </box>
             {subagentPopup !== null ? (
@@ -3298,6 +3423,11 @@ export function App({
                 manager.close();
                 promoteTab(tab);
               }}
+              canSplit={() => !mainOn}
+              onSplit={(tab, direction) => {
+                manager.close();
+                splitTab(tab, direction);
+              }}
             />
             {mode.kind === "palette" ? (
               <CommandCenter
@@ -3338,7 +3468,7 @@ export function App({
               contextWindow={contextWindow(
                 usageSinceClear(focusedAgent?.lastUsage, focusedClearedUsage),
               )}
-              timeline={terminalId ? null : timeline}
+              timeline={timeline}
               mode={mode}
               terminalInput={terminalInput}
               context={keyContext}

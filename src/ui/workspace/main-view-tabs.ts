@@ -4,7 +4,11 @@ import {
   type MainView,
   mainViewPanes,
 } from "../layout/main-view.js";
-import type { Layout } from "../layout/split-tree.js";
+import {
+  EMPTY_PANE,
+  type Layout,
+  type PaneContent,
+} from "../layout/split-tree.js";
 import type { WorkspaceTab } from "./workspaces.js";
 
 const AGENT_PREFIX = "agent:";
@@ -138,18 +142,23 @@ export function focusedTab(
     : otherTabs(tabs, view.mainAgentId).find((tab) => tab.key === view.other);
 }
 
-/** The agent the other pane shows for the selected row: a subagent row shows through its parent. */
-function otherAgentId(
+/** What the other pane shows for the selected row: an agent, terminal, or parent for a subagent. */
+function otherContent(
   view: MainView,
   tabs: readonly WorkspaceTab[],
   pending: ReadonlySet<string>,
-): string | null {
+): PaneContent {
   const row = otherTabs(tabs, view.mainAgentId).find(
     (candidate) => candidate.key === view.other,
   );
-  if (!row) return pendingAgent(view.other, pending);
-  if (row.kind === "agent") return row.agent.id;
-  return row.kind === "subagent" ? row.descriptor.parentAgentId : null;
+  if (!row) {
+    const id = pendingAgent(view.other, pending);
+    return id !== null ? { kind: "agent", agentId: id } : EMPTY_PANE;
+  }
+  if (row.kind === "agent") return { kind: "agent", agentId: row.agent.id };
+  if (row.kind === "terminal")
+    return { kind: "terminal", terminalId: row.terminal.id };
+  return { kind: "agent", agentId: row.descriptor.parentAgentId };
 }
 /** The on-screen layout for `view`: main over the selected other; `previous` keeps focus and zoom. */
 export function mainViewLayout(
@@ -165,7 +174,7 @@ export function mainViewLayout(
       liveAgents(tabs).some((agent) => agent.id === recorded))
       ? recorded
       : null;
-  return mainViewPanes(main, otherAgentId(view, tabs, pending), previous);
+  return mainViewPanes(main, otherContent(view, tabs, pending), previous);
 }
 
 /** A main view pane's tab strip: main alone on top; below, the selected row, or every other tab while the list is hidden. */

@@ -1,4 +1,12 @@
-import { initialLayout, type Layout, panes, type Rect } from "./split-tree.js";
+import {
+  EMPTY_PANE,
+  initialLayout,
+  type Layout,
+  type PaneContent,
+  panes,
+  type Rect,
+  sameContent,
+} from "./split-tree.js";
 
 export const MAIN_PANE = "main";
 export const OTHER_PANE = "other";
@@ -197,13 +205,20 @@ export function isMainViewLayout(layout: Layout): boolean {
  */
 export function mainViewPanes(
   mainAgentId: string | null,
-  otherAgentId: string | null,
+  other: PaneContent,
   previous: Layout | null,
 ): Layout {
+  const mainContent: PaneContent =
+    mainAgentId !== null ? { kind: "agent", agentId: mainAgentId } : EMPTY_PANE;
   const kept = previous && isMainViewLayout(previous) ? previous : null;
   if (kept) {
-    const [main, other] = panes(kept);
-    if (main?.agentId === mainAgentId && other?.agentId === otherAgentId)
+    const [main, otherPane] = panes(kept);
+    if (
+      main &&
+      otherPane &&
+      sameContent(main.content, mainContent) &&
+      sameContent(otherPane.content, other)
+    )
       return kept;
   }
   return {
@@ -211,8 +226,8 @@ export function mainViewPanes(
       kind: "split",
       direction: "column",
       children: [
-        { kind: "pane", id: MAIN_PANE, agentId: mainAgentId },
-        { kind: "pane", id: OTHER_PANE, agentId: otherAgentId },
+        { kind: "pane", id: MAIN_PANE, content: mainContent },
+        { kind: "pane", id: OTHER_PANE, content: other },
       ],
     },
     focusedId: kept?.focusedId ?? MAIN_PANE,

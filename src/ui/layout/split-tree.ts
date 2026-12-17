@@ -1,7 +1,12 @@
+export type PaneContent =
+  | { kind: "empty" }
+  | { kind: "agent"; agentId: string }
+  | { kind: "terminal"; terminalId: string };
+export const EMPTY_PANE: PaneContent = { kind: "empty" };
 export interface PaneNode {
   kind: "pane";
   id: string;
-  agentId: string | null;
+  content: PaneContent;
 }
 export interface SplitNode {
   kind: "split";
@@ -21,9 +26,22 @@ export interface Rect {
   width: number;
   height: number;
 }
+export function sameContent(a: PaneContent, b: PaneContent): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "agent" && b.kind === "agent") return a.agentId === b.agentId;
+  if (a.kind === "terminal" && b.kind === "terminal")
+    return a.terminalId === b.terminalId;
+  return true;
+}
+export function paneAgentId(pane: PaneNode | undefined): string | null {
+  return pane?.content.kind === "agent" ? pane.content.agentId : null;
+}
+export function paneTerminalId(pane: PaneNode | undefined): string | null {
+  return pane?.content.kind === "terminal" ? pane.content.terminalId : null;
+}
 export function initialLayout(): Layout {
   return {
-    root: { kind: "pane", id: "0", agentId: null },
+    root: { kind: "pane", id: "0", content: EMPTY_PANE },
     focusedId: "0",
     zoomedId: null,
     nextId: 1,
@@ -49,10 +67,10 @@ function update(
         children: node.children.map((child) => update(child, id, change)),
       };
 }
-export function assign(layout: Layout, agentId: string): Layout {
+export function assign(layout: Layout, content: PaneContent): Layout {
   return {
     ...layout,
-    root: update(layout.root, layout.focusedId, (p) => ({ ...p, agentId })),
+    root: update(layout.root, layout.focusedId, (p) => ({ ...p, content })),
   };
 }
 export function split(layout: Layout, direction: "right" | "down"): Layout {
@@ -88,17 +106,20 @@ export function split(layout: Layout, direction: "right" | "down"): Layout {
     nextId: layout.nextId + 1,
   };
 }
-export function close(layout: Layout): Layout {
+export function closePane(layout: Layout, paneId: string): Layout {
   let focusedId = layout.focusedId;
   function visit(node: LayoutNode): LayoutNode {
-    if (node.kind === "pane") return { ...node, agentId: null };
+    if (node.kind === "pane")
+      return node.id === paneId ? { ...node, content: EMPTY_PANE } : node;
     const index = node.children.findIndex(
-      (c) => c.kind === "pane" && c.id === layout.focusedId,
+      (c) => c.kind === "pane" && c.id === paneId,
     );
     if (index >= 0) {
       const children = node.children.filter((_, i) => i !== index);
-      const sibling = children[Math.max(0, index - 1)];
-      if (sibling) focusedId = leaves(sibling).at(-1)?.id ?? focusedId;
+      if (paneId === layout.focusedId) {
+        const sibling = children[Math.max(0, index - 1)];
+        if (sibling) focusedId = leaves(sibling).at(-1)?.id ?? focusedId;
+      }
       return children.length === 1 && children[0]
         ? children[0]
         : { ...node, children };
@@ -106,12 +127,15 @@ export function close(layout: Layout): Layout {
     return {
       ...node,
       children: node.children.map((c) =>
-        leaves(c).some((p) => p.id === layout.focusedId) ? visit(c) : c,
+        leaves(c).some((p) => p.id === paneId) ? visit(c) : c,
       ),
     };
   }
   const root = visit(layout.root);
   return { ...layout, root, focusedId, zoomedId: null };
+}
+export function close(layout: Layout): Layout {
+  return closePane(layout, layout.focusedId);
 }
 export function focusIndex(layout: Layout, index: number): Layout {
   const pane = panes(layout)[index];
@@ -228,8 +252,22 @@ export function cycleFocus(
 export function clearAgent(layout: Layout, agentId: string): Layout {
   let root = layout.root;
   for (const pane of panes(layout)) {
-    if (pane.agentId === agentId)
-      root = update(root, pane.id, (p) => ({ ...p, agentId: null }));
+    if (pane.content.kind === "agent" && pane.content.agentId === agentId)
+      root = update(root, pane.id, (p) => ({ ...p, content: EMPTY_PANE }));
   }
-  return { ...layout, root };
+  return root === layout.root ? layout : { ...layout, root };
+}
+export function clearTerminal(layout: Layout, terminalId: string): Layout {
+  let root = layout.root;
+  for (const pane of panes(layout)) {
+    if (
+      pane.content.kind === "terminal" &&
+      pane.content.terminalId === terminalId
+    )
+      root = update(root, pane.id, (p) => ({ ...p, content: EMPTY_PANE }));
+  }
+  return root === layout.root ? layout : { ...layout, root };
+}
+export function clearFocused(layout: Layout): Layout {
+  return assign(layout, EMPTY_PANE);
 }

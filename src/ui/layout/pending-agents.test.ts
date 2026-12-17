@@ -1,16 +1,17 @@
 import { expect, test } from "vitest";
 import { agent } from "../../test/fixtures.js";
 import { createPendingAgents } from "./pending-agents.js";
-import { assign, initialLayout, panes } from "./split-tree.js";
+import { assign, initialLayout, paneAgentId, panes } from "./split-tree.js";
 
-const shown = (id: string) => assign(initialLayout(), id);
+const shown = (id: string) =>
+  assign(initialLayout(), { kind: "agent", agentId: id });
 
 test("keeps a just-created agent's pane until the list includes it", () => {
   const pending = createPendingAgents();
   pending.add("new", 0);
   const layout = shown("new");
   expect(pending.clearMissing(layout, [], 9_999)).toBe(layout);
-  expect(panes(pending.clearMissing(layout, [], 10_000))[0]?.agentId).toBe(
+  expect(paneAgentId(panes(pending.clearMissing(layout, [], 10_000))[0])).toBe(
     null,
   );
 });
@@ -18,7 +19,7 @@ test("keeps a just-created agent's pane until the list includes it", () => {
 test("clears panes whose agent disappeared and was never pending", () => {
   const pending = createPendingAgents();
   const layout = shown("gone");
-  expect(panes(pending.clearMissing(layout, [], 0))[0]?.agentId).toBe(null);
+  expect(paneAgentId(panes(pending.clearMissing(layout, [], 0))[0])).toBe(null);
   expect(pending.clearMissing(layout, [agent("gone")], 0)).toBe(layout);
 });
 
@@ -29,11 +30,17 @@ test("prune forgets agents that arrived, expired, or left every pane", () => {
   pending.add("unshown", 5_000);
   pending.add("waiting", 5_000);
   const layout = assign(
-    assign(assign(initialLayout(), "arrived"), "expired"),
-    "waiting",
+    assign(assign(initialLayout(), { kind: "agent", agentId: "arrived" }), {
+      kind: "agent",
+      agentId: "expired",
+    }),
+    { kind: "agent", agentId: "waiting" },
   );
   pending.prune(
-    [...panes(layout), { kind: "pane", id: "x", agentId: "expired" }],
+    [
+      ...panes(layout),
+      { kind: "pane", id: "x", content: { kind: "agent", agentId: "expired" } },
+    ],
     [agent("arrived")],
     10_000,
   );

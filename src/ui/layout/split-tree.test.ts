@@ -2,32 +2,47 @@ import { expect, test } from "vitest";
 import {
   assign,
   clearAgent,
+  clearFocused,
+  clearTerminal,
   close,
+  closePane,
   computeRects,
   cycleFocus,
+  EMPTY_PANE,
   focusDirection,
   focusIndex,
   initialLayout,
   moveFocus,
+  paneAgentId,
   panes,
+  paneTerminalId,
   split,
   toggleZoom,
 } from "./split-tree.js";
 
+const agent = (agentId: string) => ({ kind: "agent" as const, agentId });
+const terminal = (terminalId: string) => ({
+  kind: "terminal" as const,
+  terminalId,
+});
+
 const area = { x: 0, y: 0, width: 120, height: 40 };
 test("right then down tree and rectangles", () => {
-  const layout = split(split(assign(initialLayout(), "a"), "right"), "down");
+  const layout = split(
+    split(assign(initialLayout(), agent("a")), "right"),
+    "down",
+  );
   expect(layout.root).toEqual({
     kind: "split",
     direction: "row",
     children: [
-      { kind: "pane", id: "0", agentId: "a" },
+      { kind: "pane", id: "0", content: agent("a") },
       {
         kind: "split",
         direction: "column",
         children: [
-          { kind: "pane", id: "1", agentId: "a" },
-          { kind: "pane", id: "2", agentId: "a" },
+          { kind: "pane", id: "1", content: agent("a") },
+          { kind: "pane", id: "2", content: agent("a") },
         ],
       },
     ],
@@ -39,11 +54,11 @@ test("right then down tree and rectangles", () => {
   ]);
 });
 test("same direction adds siblings, close collapses, last close empties", () => {
-  let l = split(split(assign(initialLayout(), "a"), "right"), "right");
+  let l = split(split(assign(initialLayout(), agent("a")), "right"), "right");
   expect(l.root.kind === "split" && l.root.children.length).toBe(3);
   l = close(close(l));
   expect(l.root.kind).toBe("pane");
-  expect(panes(close(l))[0]?.agentId).toBeNull();
+  expect(panes(close(l))[0]?.content).toEqual(EMPTY_PANE);
 });
 test("directional focus in grid and missing neighbour", () => {
   let l = split(initialLayout(), "right");
@@ -61,15 +76,62 @@ test("zoom clears on split and out of range index does nothing", () => {
   expect(focusIndex(initialLayout(), 20)).toEqual(initialLayout());
 });
 
-test("clearAgent clears every matching pane and preserves others", () => {
+test("clearAgent and clearTerminal clear matching panes and preserve others", () => {
   const layout = assign(
-    split(split(assign(initialLayout(), "a"), "right"), "down"),
-    "b",
+    split(
+      assign(
+        split(assign(initialLayout(), agent("a")), "right"),
+        terminal("sh"),
+      ),
+      "down",
+    ),
+    agent("b"),
   );
-  const cleared = clearAgent(layout, "a");
-  expect(panes(cleared).map((p) => p.agentId)).toEqual([null, null, "b"]);
-  expect(panes(layout).map((p) => p.agentId)).toEqual(["a", "a", "b"]);
-  expect(cleared.focusedId).toBe(layout.focusedId);
+  const clearedAgent = clearAgent(layout, "a");
+  expect(panes(clearedAgent).map((p) => p.content)).toEqual([
+    EMPTY_PANE,
+    terminal("sh"),
+    agent("b"),
+  ]);
+  const clearedTerm = clearTerminal(layout, "sh");
+  expect(panes(clearedTerm).map((p) => p.content)).toEqual([
+    agent("a"),
+    EMPTY_PANE,
+    agent("b"),
+  ]);
+  expect(panes(clearFocused(layout)).map((p) => p.content)).toEqual([
+    agent("a"),
+    terminal("sh"),
+    EMPTY_PANE,
+  ]);
+  expect(clearedAgent.focusedId).toBe(layout.focusedId);
+});
+
+test("splits copy terminal panes and closePane deletes focused or unfocused panes", () => {
+  const base = assign(
+    split(assign(initialLayout(), terminal("nvim")), "right"),
+    terminal("diff"),
+  );
+  expect(panes(base).map(paneTerminalId)).toEqual(["nvim", "diff"]);
+  expect(panes(base).map(paneAgentId)).toEqual([null, null]);
+
+  // Deleting an unfocused pane keeps focus on the active pane.
+  const withoutLeft = closePane(base, "0");
+  expect(panes(withoutLeft)).toEqual([
+    { kind: "pane", id: "1", content: terminal("diff") },
+  ]);
+  expect(withoutLeft.focusedId).toBe("1");
+
+  // Deleting the focused pane moves focus to its sibling.
+  const withoutRight = closePane(base, "1");
+  expect(panes(withoutRight)).toEqual([
+    { kind: "pane", id: "0", content: terminal("nvim") },
+  ]);
+  expect(withoutRight.focusedId).toBe("0");
+
+  // Deleting a zoomed pane clears zoom.
+  const zoomed = toggleZoom(base);
+  expect(closePane(zoomed, zoomed.focusedId).zoomedId).toBeNull();
 });
 test("left past the leftmost pane reaches the sidebar; right from it returns", () => {
   const l = focusIndex(split(initialLayout(), "right"), 1);

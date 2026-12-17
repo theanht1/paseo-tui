@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import type { ProviderSubagent } from "../../connection/ports.js";
 import { agent } from "../../test/fixtures.js";
 import { type MainView, NO_MAIN_VIEW } from "../layout/main-view.js";
-import { panes } from "../layout/split-tree.js";
+import { paneAgentId, panes } from "../layout/split-tree.js";
 import {
   canBeMain,
   focusedTab,
@@ -44,9 +44,7 @@ function tab(list: readonly WorkspaceTab[], key: string): WorkspaceTab {
   return found;
 }
 function shown(view: MainView, list: readonly WorkspaceTab[], pending = none) {
-  return panes(mainViewLayout(view, list, pending, null)).map(
-    (pane) => pane.agentId,
-  );
+  return panes(mainViewLayout(view, list, pending, null)).map(paneAgentId);
 }
 const on: MainView = {
   ...NO_MAIN_VIEW,

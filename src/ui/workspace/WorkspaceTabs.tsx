@@ -16,6 +16,7 @@ import {
 import { tabName, type WorkspaceTab } from "./workspaces.js";
 
 const ADD_BUTTON_WIDTH = 3;
+const CLOSE_PANE_BUTTON_WIDTH = 3;
 export function WorkspaceTabs({
   id,
   scope,
@@ -28,11 +29,13 @@ export function WorkspaceTabs({
   onCreate,
   onClose,
   onContext,
+  onClosePane,
+  closePaneId,
 }: {
   id?: string;
   /** Prefixes tab ids so several pane strips can coexist; omitted for the focused pane. */
   scope?: string;
-  /** Columns of the whole strip, including the `+` button. */
+  /** Columns of the whole strip, including the `+` (and optional close-pane) button. */
   width: number;
   /** Strip of an unfocused pane. */
   dimmed?: boolean;
@@ -43,10 +46,14 @@ export function WorkspaceTabs({
   onCreate?(): void;
   onClose?(tab: WorkspaceTab): void;
   onContext?(tab: WorkspaceTab, x: number, y: number): void;
+  onClosePane?(): void;
+  closePaneId?: string;
 }) {
   const scroll = useRef<ScrollBoxRenderable>(null);
   const prefix = scope ? `${scope}:` : "";
-  const { tabWidth } = stripLayout(width - ADD_BUTTON_WIDTH, tabs.length);
+  const buttonsWidth =
+    ADD_BUTTON_WIDTH + (onClosePane ? CLOSE_PANE_BUTTON_WIDTH : 0);
+  const { tabWidth } = stripLayout(width - buttonsWidth, tabs.length);
   const nameWidth = tabNameWidth(tabWidth);
   useEffect(() => {
     if (selected && tabWidth)
@@ -146,6 +153,22 @@ export function WorkspaceTabs({
         {" "}
         +{" "}
       </text>
+      {onClosePane ? (
+        <text
+          id={closePaneId ?? `pane-close${scope ? `:${scope}` : ""}`}
+          width={CLOSE_PANE_BUTTON_WIDTH}
+          flexShrink={0}
+          fg={foregroundProp(dimmed ? theme.faint : theme.muted)}
+          bg={backgroundProp(theme.tabBg)}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            if (event.button === 0) onClosePane();
+          }}
+        >
+          {" "}
+          ×{" "}
+        </text>
+      ) : null}
     </box>
   );
 }

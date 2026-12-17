@@ -1,9 +1,17 @@
 import { join } from "node:path";
 import type { PreferenceStorage } from "../agent/thinking-preference.js";
 import { type MainView, NO_MAIN_VIEW, sameMainView } from "./main-view.js";
-import { assign, type Layout, type LayoutNode, panes } from "./split-tree.js";
+import {
+  assign,
+  EMPTY_PANE,
+  type Layout,
+  type LayoutNode,
+  type PaneContent,
+  panes,
+  sameContent,
+} from "./split-tree.js";
 
-/** Split trees, pane agents, zoom, the selected tab and main view, per workspace, and the open workspace, across restarts. */
+/** Split trees, pane contents, zoom, the selected tab and main view, per workspace, and the open workspace, across restarts. */
 export interface LayoutMemory {
   /** The workspace that was open last, to reopen at startup. */
   openWorkspace(): string | null;
@@ -20,10 +28,14 @@ export interface LayoutMemory {
     tab: string | null,
     main: MainView,
   ): void;
-  /** The workspace's remembered layout without vanished agents, showing `tabAgentId`. */
+  /** The workspace's remembered layout without vanished agents or terminals, showing `tabContent`. */
   restore(
     workspaceId: string,
-    context: { agentIds: ReadonlySet<string>; tabAgentId: string | null },
+    context: {
+      agentIds: ReadonlySet<string>;
+      terminalIds?: ReadonlySet<string>;
+      tabContent: PaneContent | null;
+    },
   ): Layout | null;
   /** Writes any pending change now. */
   flush(): Promise<void>;
@@ -57,14 +69,32 @@ export const timerSchedule: Schedule = (run, ms) => {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function parseContent(value: unknown): PaneContent | null {
+  if (!isRecord(value)) return null;
+  if (value.kind === "empty") return EMPTY_PANE;
+  if (value.kind === "agent" && typeof value.agentId === "string")
+    return { kind: "agent", agentId: value.agentId };
+  if (value.kind === "terminal" && typeof value.terminalId === "string")
+    return { kind: "terminal", terminalId: value.terminalId };
+  return null;
+}
 function parseNode(value: unknown): LayoutNode | null {
   if (!isRecord(value)) return null;
-  if (
-    value.kind === "pane" &&
-    typeof value.id === "string" &&
-    (value.agentId === null || typeof value.agentId === "string")
-  )
-    return { kind: "pane", id: value.id, agentId: value.agentId };
+  if (value.kind === "pane" && typeof value.id === "string") {
+    const content = parseContent(value.content);
+    if (content) return { kind: "pane", id: value.id, content };
+    // Older state files stored only `{ kind: "pane", id, agentId }`.
+    if (value.agentId === null || typeof value.agentId === "string")
+      return {
+        kind: "pane",
+        id: value.id,
+        content:
+          value.agentId === null
+            ? EMPTY_PANE
+            : { kind: "agent", agentId: value.agentId },
+      };
+    return null;
+  }
   if (
     value.kind === "split" &&
     (value.direction === "row" || value.direction === "column") &&
@@ -176,14 +206,23 @@ function fix(layout: Layout): Layout {
   };
 }
 
-/** Removes panes showing agents outside `agentIds`, collapsing single-child splits. */
+/** Removes panes showing agents or terminals outside the live sets, collapsing single-child splits. */
 export function pruneLayout(
   layout: Layout,
   agentIds: ReadonlySet<string>,
+  terminalIds: ReadonlySet<string> = new Set(),
 ): Layout {
   function visit(node: LayoutNode): LayoutNode | null {
-    if (node.kind === "pane")
-      return node.agentId === null || agentIds.has(node.agentId) ? node : null;
+    if (node.kind === "pane") {
+      switch (node.content.kind) {
+        case "empty":
+          return node;
+        case "agent":
+          return agentIds.has(node.content.agentId) ? node : null;
+        case "terminal":
+          return terminalIds.has(node.content.terminalId) ? node : null;
+      }
+    }
     const children = node.children.map(visit).filter((child) => child !== null);
     if (children.length === 0) return null;
     if (children.length === 1) return children[0] ?? null;
@@ -193,7 +232,7 @@ export function pruneLayout(
   if (root) return fix({ ...layout, root });
   const id = String(layout.nextId);
   return {
-    root: { kind: "pane", id, agentId: null },
+    root: { kind: "pane", id, content: EMPTY_PANE },
     focusedId: id,
     zoomedId: null,
     nextId: layout.nextId + 1,
@@ -247,13 +286,15 @@ export async function loadLayoutMemory(
       for (const id of [...saved.keys()].slice(0, -limit)) saved.delete(id);
       if (!cancel) cancel = schedule(write, delayMs);
     },
-    restore(workspaceId, { agentIds, tabAgentId }) {
+    restore(workspaceId, { agentIds, terminalIds = new Set(), tabContent }) {
       const entry = saved.get(workspaceId);
       if (!entry) return null;
-      const layout = pruneLayout(entry.layout, agentIds);
-      if (tabAgentId === null) return layout;
-      const showing = panes(layout).find((pane) => pane.agentId === tabAgentId);
-      if (!showing) return assign(layout, tabAgentId);
+      const layout = pruneLayout(entry.layout, agentIds, terminalIds);
+      if (tabContent === null || tabContent.kind === "empty") return layout;
+      const showing = panes(layout).find((pane) =>
+        sameContent(pane.content, tabContent),
+      );
+      if (!showing) return assign(layout, tabContent);
       return showing.id === layout.focusedId
         ? layout
         : { ...layout, focusedId: showing.id, zoomedId: null };
