@@ -5,6 +5,7 @@ import type {
   PaseoApi,
   PaseoTerminal,
 } from "@getpaseo/client";
+import { getAgentWaitingOn } from "@getpaseo/protocol/agent-state-bucket";
 import {
   useKeyboard,
   useRenderer,
@@ -27,6 +28,10 @@ import type {
   TerminalStreamPort,
 } from "../connection/ports.js";
 import type { AgentsSnapshot } from "../state/agents-store.js";
+import type {
+  AgentBackgroundWorkState,
+  BackgroundWorkStore,
+} from "../state/background-work.js";
 import { type HostHealthEntry, healthNotices } from "../state/host-health.js";
 import type {
   WorkspaceLabels,
@@ -98,6 +103,8 @@ import {
 } from "./agent/sidebar-sections.js";
 import type { ThinkingPreference } from "./agent/thinking-preference.js";
 import { labelChips } from "./agent/workspace-meta.js";
+import { BackgroundWorkPopup } from "./background-work/BackgroundWorkPopup.js";
+import { backgroundWorkPill } from "./background-work/background-work.js";
 import { promptJumpStep } from "./command-center/agent-history.js";
 import { CommandCenter } from "./command-center/CommandCenter.js";
 import type { CreateDeps } from "./command-center/create-agent.js";
@@ -235,6 +242,16 @@ import {
   ThemeContext,
 } from "./render/theme.js";
 import { StatusBar } from "./StatusBar.js";
+import { HeartbeatsPopup } from "./schedules/HeartbeatsPopup.js";
+import {
+  heartbeatsPill,
+  selectAgentHeartbeats,
+} from "./schedules/heartbeats.js";
+import {
+  createHeartbeatsStore,
+  type HeartbeatsSnapshot,
+} from "./schedules/heartbeats-store.js";
+import { schedulesStep } from "./schedules/schedule-commands.js";
 import { type ScheduleHosts, scheduleDeps } from "./schedules/schedule-deps.js";
 import { statusLabel } from "./status-hints.js";
 import { SubagentPill } from "./subagents/SubagentPill.js";
@@ -247,7 +264,11 @@ import {
   type SubagentPopupRow,
 } from "./subagents/subagent-popup.js";
 import { createSubagentTimelines } from "./subagents/subagent-timelines.js";
-import { providerHeader } from "./subagents/subagents.js";
+import {
+  agentsWithRunningSubagents,
+  providerHeader,
+  providerSubagentIndicator,
+} from "./subagents/subagents.js";
 import {
   type OpenTerminalsContext,
   openTerminalsStep,
@@ -350,6 +371,11 @@ export interface AppProps {
     ProviderSubagentStore,
     "getSnapshot" | "subscribe" | "track" | "timelinePort"
   >;
+  /** Running background tasks of agents; absent when the daemon lacks `agentBackgroundWork`. */
+  backgroundWork?: Pick<
+    BackgroundWorkStore,
+    "getSnapshot" | "subscribe" | "track" | "stopItem" | "dismissStop" | "retry"
+  >;
   /** Desktop notification for an agent that starts waiting while you look elsewhere. */
   notify?(notification: AttentionNotification): void;
   /** Shell command the diff tab runs in the workspace (`g d`). */
@@ -424,6 +450,7 @@ export function App({
   browser,
   isRemoteAgent = () => false,
   subagents,
+  backgroundWork,
   notify,
   diffTool = DEFAULT_DIFF_TOOL,
   editor = DEFAULT_EDITOR,
@@ -1132,6 +1159,11 @@ export function App({
     () => flat.filter((agent) => agent.archivedAt == null),
     [flat],
   );
+  const descriptors = useStore(subagents ?? NO_SUBAGENTS);
+  const runningSubagents = useMemo(
+    () => agentsWithRunningSubagents(liveAgents, descriptors),
+    [liveAgents, descriptors],
+  );
   const viewedAgentId = viewedAgent?.id;
   useEffect(() => {
     if (!notify) return;
@@ -1149,6 +1181,7 @@ export function App({
       workspaceBucket(
         liveAgents.filter((agent) => agent.workspaceId === workspace.id),
         acknowledged,
+        runningSubagents,
       ),
     ]),
   );
@@ -1494,7 +1527,11 @@ export function App({
   const tabIndicators = new Map<string, Indicator>([
     ...flat.map((agent): [string, Indicator] => [
       `agent:${agent.id}`,
-      agentIndicator(agent, acknowledged),
+      agentIndicator(agent, acknowledged, runningSubagents),
+    ]),
+    ...descriptors.map((descriptor): [string, Indicator] => [
+      `subagent:${descriptor.parentAgentId}:${descriptor.id}`,
+      providerSubagentIndicator(descriptor),
     ]),
     ...directoryState.terminals.map((terminal): [string, Indicator] => [
       `terminal:${terminal.id}`,
@@ -1504,8 +1541,41 @@ export function App({
       ),
     ]),
   ]);
-  const descriptors = useStore(subagents ?? NO_SUBAGENTS);
   const [subagentPopup, setSubagentPopup] = useState<string | null>(null);
+  const backgroundWorkStates = useStore(backgroundWork ?? NO_BACKGROUND_WORK);
+  const [backgroundWorkPopup, setBackgroundWorkPopup] = useState<string | null>(
+    null,
+  );
+  const heartbeatsStore = useMemo(
+    () =>
+      schedules
+        ? createHeartbeatsStore(schedules, (text) => setNotice({ text }))
+        : null,
+    [schedules],
+  );
+  const heartbeatsState = useStore(heartbeatsStore ?? NO_HEARTBEATS);
+  const [heartbeatsPopup, setHeartbeatsPopup] = useState<string | null>(null);
+  const heartbeatCountsKey = liveAgents
+    .map((agent) => `${agent.id}:${agent.backgroundWork?.heartbeatCount ?? 0}`)
+    .join(",");
+  useEffect(() => {
+    if (!heartbeatsStore) return;
+    void heartbeatsStore.refresh();
+    const timer = setInterval(() => void heartbeatsStore.refresh(), 60_000);
+    return () => clearInterval(timer);
+  }, [heartbeatsStore]);
+  const lastHeartbeatCounts = useRef(heartbeatCountsKey);
+  useEffect(() => {
+    if (lastHeartbeatCounts.current === heartbeatCountsKey) return;
+    lastHeartbeatCounts.current = heartbeatCountsKey;
+    void heartbeatsStore?.refresh();
+  }, [heartbeatsStore, heartbeatCountsKey]);
+  const wasPalette = useRef(false);
+  useEffect(() => {
+    const isPalette = mode.kind === "palette";
+    if (wasPalette.current && !isPalette) void heartbeatsStore?.refresh();
+    wasPalette.current = isPalette;
+  }, [heartbeatsStore, mode.kind]);
   /** The provider subagent a pane shows instead of its agent, while still valid. */
   function providerView(pane: PaneNode): ProviderSubagent | null {
     const agentId = paneAgentId(pane);
@@ -1550,14 +1620,40 @@ export function App({
   useEffect(() => () => subagentTimelines?.close(), [subagentTimelines]);
   useEffect(() => {
     if (!subagents) return;
+    for (const agent of liveAgents) subagents.track(agent.id);
     for (const pane of panes(layout)) {
       const agentId = paneAgentId(pane);
       if (agentId) subagents.track(agentId);
     }
-  }, [subagents, layout]);
+  }, [subagents, liveAgents, layout]);
+  useEffect(() => {
+    if (!backgroundWork) return;
+    for (const pane of panes(layout)) {
+      const agentId = paneAgentId(pane);
+      if (agentId) backgroundWork.track(agentId);
+    }
+  }, [backgroundWork, layout]);
+  function openBackgroundWork(index: number, paneId: string, agentId: string) {
+    if (paneId !== layout.focusedId) setLayout((l) => focusIndex(l, index));
+    setHelp(false);
+    setSubagentPopup(null);
+    setHeartbeatsPopup(null);
+    backgroundWork?.track(agentId);
+    setBackgroundWorkPopup(agentId);
+  }
+  function openHeartbeats(index: number, paneId: string, agentId: string) {
+    if (paneId !== layout.focusedId) setLayout((l) => focusIndex(l, index));
+    setHelp(false);
+    setSubagentPopup(null);
+    setBackgroundWorkPopup(null);
+    void heartbeatsStore?.refresh();
+    setHeartbeatsPopup(agentId);
+  }
   function openSubagents(index: number, paneId: string) {
     if (paneId !== layout.focusedId) setLayout((l) => focusIndex(l, index));
     setHelp(false);
+    setBackgroundWorkPopup(null);
+    setHeartbeatsPopup(null);
     setSubagentPopup(paneId);
   }
   function chooseSubagent(paneId: string, row: SubagentPopupRow) {
@@ -2327,6 +2423,34 @@ export function App({
       case "subagents.open":
         if (current && subagentsFor(current)) openSubagents(0, current.id);
         break;
+      case "backgroundWork.open": {
+        const agentId = current ? paneAgentId(current) : null;
+        const agent = agentId
+          ? flat.find((candidate) => candidate.id === agentId)
+          : undefined;
+        if (
+          current &&
+          agent &&
+          backgroundWorkPill(
+            backgroundWorkStates.get(agent.id),
+            agent.backgroundWork,
+          )
+        ) {
+          openBackgroundWork(0, current.id, agent.id);
+        }
+        break;
+      }
+      case "heartbeats.open": {
+        const agentId = current ? paneAgentId(current) : null;
+        if (
+          current &&
+          agentId &&
+          selectAgentHeartbeats(heartbeatsState.items, agentId).length > 0
+        ) {
+          openHeartbeats(0, current.id, agentId);
+        }
+        break;
+      }
       case "pane.numbers":
         setNumbers(true);
         break;
@@ -2820,6 +2944,8 @@ export function App({
       !help &&
       preview === null &&
       subagentPopup === null &&
+      backgroundWorkPopup === null &&
+      heartbeatsPopup === null &&
       managementState.overlay.kind === "closed" &&
       mode.kind !== "palette"
     ) {
@@ -2998,6 +3124,8 @@ export function App({
       !help &&
       preview === null &&
       subagentPopup === null &&
+      backgroundWorkPopup === null &&
+      heartbeatsPopup === null &&
       managementState.overlay.kind === "closed" &&
       mode.kind !== "palette" &&
       focus.pane !== "permission",
@@ -3051,6 +3179,7 @@ export function App({
                               agent.archivedAt == null,
                           ),
                           acknowledged,
+                          runningSubagents,
                         ),
                       ]),
                     )
@@ -3223,6 +3352,7 @@ export function App({
                             key={`subagent:${provider.id}`}
                             store={subagentTimelines.get(provider)}
                             agent={providerHeader(provider, agent?.cwd ?? "")}
+                            working={provider.status === "running"}
                             paneFocused={paneActive}
                             focused={
                               paneActive &&
@@ -3274,6 +3404,26 @@ export function App({
                               subagents={paneView}
                               onOpenSubagents={() =>
                                 openSubagents(index, pane.id)
+                              }
+                              backgroundWork={backgroundWorkPill(
+                                backgroundWorkStates.get(agent.id),
+                                agent.backgroundWork,
+                              )}
+                              onOpenBackgroundWork={() =>
+                                openBackgroundWork(index, pane.id, agent.id)
+                              }
+                              heartbeats={heartbeatsPill(
+                                selectAgentHeartbeats(
+                                  heartbeatsState.items,
+                                  agent.id,
+                                ),
+                              )}
+                              onOpenHeartbeats={() =>
+                                openHeartbeats(index, pane.id, agent.id)
+                              }
+                              working={
+                                runningSubagents.has(agent.id) ||
+                                getAgentWaitingOn(agent) > 0
                               }
                               key={`${agent.id}`}
                               store={store}
@@ -3365,6 +3515,61 @@ export function App({
                 )}
                 onSelect={(row) => chooseSubagent(subagentPopup, row)}
                 onClose={() => setSubagentPopup(null)}
+              />
+            ) : null}
+            {backgroundWorkPopup !== null ? (
+              <BackgroundWorkPopup
+                state={backgroundWorkStates.get(backgroundWorkPopup)}
+                onStop={(item) => {
+                  void backgroundWork?.stopItem(backgroundWorkPopup, item);
+                }}
+                onDismiss={(token) =>
+                  backgroundWork?.dismissStop(backgroundWorkPopup, token)
+                }
+                onRetry={() => backgroundWork?.retry(backgroundWorkPopup)}
+                onClose={() => setBackgroundWorkPopup(null)}
+              />
+            ) : null}
+            {heartbeatsPopup !== null ? (
+              <HeartbeatsPopup
+                entries={selectAgentHeartbeats(
+                  heartbeatsState.items,
+                  heartbeatsPopup,
+                )}
+                pending={heartbeatsState.pending}
+                onRunNow={(entry) => {
+                  void heartbeatsStore?.runOnce(
+                    entry.hostId,
+                    entry.schedule.id,
+                  );
+                }}
+                onTogglePause={(entry, paused) => {
+                  void heartbeatsStore?.togglePause(
+                    entry.hostId,
+                    entry.schedule.id,
+                    paused,
+                  );
+                }}
+                onManage={() => {
+                  setHeartbeatsPopup(null);
+                  if (!schedules || mode.kind === "palette") return;
+                  manager.close();
+                  setHelp(false);
+                  setPaletteStep(
+                    schedulesStep(
+                      scheduleDeps(schedules.hosts(), {
+                        notify: (text) => setNotice({ text }),
+                        agents: flat,
+                        focusedAgent,
+                        open,
+                        createAgent,
+                      }),
+                    ),
+                  );
+                  returnMode.current = paletteReturnMode(mode);
+                  setMode({ kind: "palette" });
+                }}
+                onClose={() => setHeartbeatsPopup(null)}
               />
             ) : null}
             {help ? (
@@ -3518,6 +3723,22 @@ const HOST_OFFLINE = "host offline, reconnecting…";
 const NO_SUBAGENTS: ExternalStore<readonly ProviderSubagent[]> = {
   subscribe: () => () => {},
   getSnapshot: () => NO_PROVIDER_SUBAGENTS,
+};
+const EMPTY_BACKGROUND_WORK: ReadonlyMap<string, AgentBackgroundWorkState> =
+  new Map();
+const NO_BACKGROUND_WORK: ExternalStore<
+  ReadonlyMap<string, AgentBackgroundWorkState>
+> = {
+  subscribe: () => () => {},
+  getSnapshot: () => EMPTY_BACKGROUND_WORK,
+};
+const EMPTY_HEARTBEATS: HeartbeatsSnapshot = {
+  items: [],
+  pending: new Set(),
+};
+const NO_HEARTBEATS: ExternalStore<HeartbeatsSnapshot> = {
+  subscribe: () => () => {},
+  getSnapshot: () => EMPTY_HEARTBEATS,
 };
 function prefixLabel(prefix: Stroke) {
   return `Ctrl-${prefix.name.toUpperCase()}`;

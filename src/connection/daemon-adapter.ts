@@ -7,7 +7,9 @@ import type {
   WorkspaceRecoveryState,
 } from "@getpaseo/protocol/messages";
 import type {
+  AgentBackgroundWorkItem,
   AgentFeaturesPort,
+  BackgroundWorkPort,
   CheckoutPort,
   CompletionPort,
   DirectoryPort,
@@ -662,6 +664,87 @@ export function createSubagentAdapter(
       );
       if (result.error) throw Error(result.error);
       return result;
+    },
+  };
+}
+
+export interface BackgroundWorkDaemon {
+  getLastServerInfoMessage(): {
+    features?: {
+      agentBackgroundWork?: boolean;
+      agentBackgroundWorkStop?: boolean;
+    };
+  } | null;
+  listAgentBackgroundWork(
+    agentId: string,
+  ): Promise<readonly AgentBackgroundWorkItem[]>;
+  stopAgentBackgroundWork(
+    agentId: string,
+    item: AgentBackgroundWorkItem,
+  ): Promise<void>;
+  observeAgentBackgroundWork(): {
+    subscribe(observer: {
+      snapshot(): void;
+      update(message: { type: string; payload?: unknown }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  };
+}
+function isBackgroundWorkUpdate(message: {
+  type: string;
+  payload?: unknown;
+}): message is {
+  type: "agent.background_work.update";
+  payload: { agentId: string; items: readonly AgentBackgroundWorkItem[] };
+} {
+  return message.type === "agent.background_work.update";
+}
+function stripStopCapability(
+  items: readonly AgentBackgroundWorkItem[],
+): AgentBackgroundWorkItem[] {
+  return items.map(({ canStop: _canStop, stopToken: _stopToken, ...rest }) => {
+    return rest;
+  });
+}
+/** Agent background work needs `agentBackgroundWork`; stopping also needs `agentBackgroundWorkStop`. */
+export function createBackgroundWorkAdapter(
+  daemon: BackgroundWorkDaemon,
+): BackgroundWorkPort | null {
+  const features = daemon.getLastServerInfoMessage()?.features;
+  if (features?.agentBackgroundWork !== true) return null;
+  const canStop = features.agentBackgroundWorkStop === true;
+  const sanitize = (items: readonly AgentBackgroundWorkItem[]) =>
+    canStop ? items : stripStopCapability(items);
+  return {
+    canStop,
+    async list(agentId) {
+      return sanitize(await daemon.listAgentBackgroundWork(agentId));
+    },
+    observe(observer) {
+      const subscription = daemon.observeAgentBackgroundWork();
+      const unsubscribe = subscription.subscribe({
+        snapshot: observer.snapshot,
+        update(message) {
+          if (isBackgroundWorkUpdate(message))
+            observer.update(
+              message.payload.agentId,
+              sanitize(message.payload.items),
+            );
+        },
+        error: observer.error,
+      });
+      return async () => {
+        unsubscribe();
+        await subscription.release().catch(() => {});
+      };
+    },
+    async stop(agentId, item) {
+      if (!canStop)
+        throw Error(
+          "Update the Paseo daemon to stop background tasks (agentBackgroundWorkStop required).",
+        );
+      await daemon.stopAgentBackgroundWork(agentId, item);
     },
   };
 }

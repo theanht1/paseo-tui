@@ -5,6 +5,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import {
   closeDaemon,
   createAgentFeaturesAdapter,
+  createBackgroundWorkAdapter,
   createCompletionAdapter,
   createDaemonAdapter,
   createDirectoryAdapter,
@@ -54,6 +55,7 @@ export interface Connection {
   directories: ReturnType<typeof createDirectoryAdapter>;
   fileContent: FileContentPort;
   subagents: ReturnType<typeof createSubagentAdapter>;
+  backgroundWork: ReturnType<typeof createBackgroundWorkAdapter>;
   usage: ReturnType<typeof createUsageAdapter>;
   history: HistoryPort;
   /** Null when the daemon lacks `fsEntryOps`. */
@@ -148,6 +150,7 @@ export async function connect(
     directories: createDirectoryAdapter(daemon),
     fileContent: createFileContentAdapter(daemon),
     subagents: createSubagentAdapter(daemon),
+    backgroundWork: createBackgroundWorkAdapter(daemon),
     usage: createUsageAdapter(daemon),
     history: createHistoryAdapter(daemon),
     files: createHostFilesAdapter(daemon),

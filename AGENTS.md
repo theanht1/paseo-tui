@@ -1,6 +1,6 @@
 # Development
 
-- Use Node 26.4 or newer (OpenTUI needs `--experimental-ffi`); keep Paseo packages pinned to 0.15.0.
+- Use Node 26.4 or newer (OpenTUI needs `--experimental-ffi`); keep Paseo packages pinned to 0.21.6.
 - Never commit or push unless the user explicitly asks. Use Graphite to amend a tracked branch's current commit.
 - Never restart or stop the Paseo daemon on port 6767; this client only reads and steers it.
 - Import only public exports: `@getpaseo/client`, `@getpaseo/client/node`, and `@getpaseo/protocol/*`.

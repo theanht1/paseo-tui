@@ -36,6 +36,7 @@ const BUCKET_TITLES: Record<WorkspaceStateBucket, string> = {
   needs_input: "Needs input",
   failed: "Failed",
   running: "Running",
+  waiting: "Waiting",
   attention: "Unread",
   done: "Idle",
 };

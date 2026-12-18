@@ -1,6 +1,7 @@
 import type {
   ConnectionState,
   PaseoAgent,
+  PaseoAgentBackgroundWorkItem,
   PaseoAgentHandle,
   PaseoProject,
   PaseoProviderSnapshotResult,
@@ -200,6 +201,19 @@ export interface ProviderCatalogPort {
   observe(
     handler: (entries: readonly ProviderSnapshotEntry[]) => void,
   ): () => Promise<void>;
+}
+export type AgentBackgroundWorkItem = PaseoAgentBackgroundWorkItem;
+export interface BackgroundWorkObserver {
+  snapshot(): void;
+  update(agentId: string, items: readonly AgentBackgroundWorkItem[]): void;
+  error(error: unknown): void;
+}
+/** Running background work of agents (`agentBackgroundWork`; stop needs `agentBackgroundWorkStop`). */
+export interface BackgroundWorkPort {
+  canStop: boolean;
+  list(agentId: string): Promise<readonly AgentBackgroundWorkItem[]>;
+  observe(observer: BackgroundWorkObserver): () => Promise<void>;
+  stop(agentId: string, item: AgentBackgroundWorkItem): Promise<void>;
 }
 export interface ProviderSubagentPort {
   list(parentAgentId: string): Promise<ProviderSubagent[]>;

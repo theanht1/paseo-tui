@@ -200,6 +200,44 @@ it("buckets indicators act-first: needs input, failed, running, unread, idle", (
   expect(workspaceBucket([], none)).toBe("done");
 });
 
+it("marks an idle agent as working while a subagent or background task is running", () => {
+  const none = new Set<string>();
+  const idleParent = agent("parent", {
+    status: "idle",
+    requiresAttention: true,
+    attentionReason: "finished",
+  });
+  const busyParents = new Set(["parent"]);
+  expect(agentIndicator(idleParent, none, busyParents)).toEqual({
+    kind: "working",
+  });
+  expect(groupIndicator([idleParent], none, busyParents)).toEqual({
+    kind: "working",
+  });
+  expect(workspaceBucket([idleParent], none, busyParents)).toBe("running");
+
+  const withPermission = agent("parent", {
+    status: "idle",
+    pendingPermissions: [request("tool")],
+  });
+  expect(agentIndicator(withPermission, none, busyParents)).toEqual({
+    kind: "permission",
+  });
+
+  const withBackgroundWork = agent("bg", {
+    status: "idle",
+    backgroundWork: { count: 1, runningCount: 1 },
+  });
+  expect(agentIndicator(withBackgroundWork, none)).toEqual({ kind: "working" });
+  expect(workspaceBucket([withBackgroundWork], none)).toBe("running");
+
+  const withWaitingOn = agent("wait", {
+    status: "idle",
+    waitingOn: 2,
+  });
+  expect(agentIndicator(withWaitingOn, none)).toEqual({ kind: "working" });
+});
+
 it("queues agents that need you by urgency then recency and cycles past the current one", () => {
   const none = new Set<string>();
   const older = agent("older", {

@@ -269,7 +269,7 @@ When an agent starts waiting and you are not looking at it (another agent is ope
 
 ### Vim keys in lists
 
-The subagents popup and question prompt options take the same list keys as the help popup: `j` / `k` or arrows (the popup also `Ctrl-N` / `Ctrl-P`) move one row, `g g` / `G` or `Home` / `End` jump to the first / last row, `Ctrl-d` / `Ctrl-u` move half a page, `Ctrl-f` / `PgDn` and `Ctrl-b` / `PgUp` a page. Lists with a typed query (Command Center, help filter) keep letters for typing.
+The subagents (`s`), background work (`b`), and heartbeats (`h`) popups and question prompt options take the same list keys as the help popup: `j` / `k` or arrows (the popup also `Ctrl-N` / `Ctrl-P`) move one row, `g g` / `G` or `Home` / `End` jump to the first / last row, `Ctrl-d` / `Ctrl-u` move half a page, `Ctrl-f` / `PgDn` and `Ctrl-b` / `PgUp` a page. Lists with a typed query (Command Center, help filter) keep letters for typing.
 
 ### Mouse
 

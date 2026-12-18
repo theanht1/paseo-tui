@@ -2,8 +2,10 @@ import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messa
 import { expect, it } from "vitest";
 import { agent } from "../../test/fixtures.js";
 import {
+  agentsWithRunningSubagents,
   parentAgentId,
   providerHeader,
+  providerSubagentIndicator,
   subagentBucket,
   subagentPill,
   subagentRow,
@@ -168,4 +170,45 @@ it("describes a provider subagent's chat header from its descriptor", () => {
     status: "running",
     cwd: "/tree",
   });
+});
+
+it("finds parents with running provider or Paseo subagents, including nested chains", () => {
+  const running = agentsWithRunningSubagents(
+    [
+      agent("root"),
+      agent("mid", { labels: { "paseo.parent-agent-id": "root" } }),
+      agent("leaf", {
+        status: "running",
+        labels: { "paseo.parent-agent-id": "mid" },
+      }),
+      agent("archived-child", {
+        status: "running",
+        archivedAt: "2026-11-04T00:00:05Z",
+        labels: { "paseo.parent-agent-id": "quiet" },
+      }),
+      agent("quiet"),
+      agent("provider-parent"),
+    ],
+    [
+      descriptor("nested-run", {
+        parentAgentId: "provider-parent",
+        parentSubagentId: "outer",
+        status: "running",
+      }),
+      descriptor("done", { parentAgentId: "quiet", status: "completed" }),
+    ],
+  );
+  expect([...running].sort()).toEqual(["mid", "provider-parent", "root"]);
+});
+
+it("maps provider subagent status to tab indicators", () => {
+  expect(
+    providerSubagentIndicator(descriptor("a", { status: "running" })),
+  ).toEqual({ kind: "working" });
+  expect(
+    providerSubagentIndicator(descriptor("b", { status: "failed" })),
+  ).toEqual({ kind: "unread", reason: "error" });
+  expect(
+    providerSubagentIndicator(descriptor("c", { status: "completed" })),
+  ).toEqual({ kind: "none" });
 });

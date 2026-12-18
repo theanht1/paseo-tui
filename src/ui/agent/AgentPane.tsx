@@ -16,6 +16,8 @@ import {
 import type { CompletionPort } from "../../connection/ports.js";
 import type { MessageQueue } from "../../state/message-queue.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
+import { BackgroundWorkPill } from "../background-work/BackgroundWorkPill.js";
+import type { BackgroundWorkPillView } from "../background-work/background-work.js";
 import type { CopyEffect } from "../copy/copy-mode.js";
 import type { Action, Mode, Stroke } from "../input/keymap.js";
 import {
@@ -41,6 +43,8 @@ import {
 import { ImageCacheContext } from "../render/image-cache.js";
 import { MarkdownAssetsContext } from "../render/markdown-assets.js";
 import { ThemeContext } from "../render/theme.js";
+import { HeartbeatsPill } from "../schedules/HeartbeatsPill.js";
+import type { HeartbeatsPillView } from "../schedules/heartbeats.js";
 import { SubagentPill } from "../subagents/SubagentPill.js";
 import type { PaneSubagents } from "../subagents/subagent-popup.js";
 import {
@@ -81,6 +85,10 @@ export function AgentPane({
   editRequest = 0,
   subagents = null,
   onOpenSubagents = () => {},
+  backgroundWork = null,
+  onOpenBackgroundWork = () => {},
+  heartbeats = null,
+  onOpenHeartbeats = () => {},
   onCopy,
   unarchive = IDLE,
   archivedWorkspace,
@@ -88,6 +96,7 @@ export function AgentPane({
   stopShortcut = "Ctrl-X",
   queue,
   shortcut = NO_SHORTCUT,
+  working = false,
 }: {
   store: TimelineStore;
   agent: PaseoAgent;
@@ -109,6 +118,12 @@ export function AgentPane({
   /** Subagent pill above the input; null when the agent has no parent or children. */
   subagents?: PaneSubagents | null;
   onOpenSubagents?(): void;
+  /** Running background tasks pill above the input; null when none are running. */
+  backgroundWork?: BackgroundWorkPillView | null;
+  onOpenBackgroundWork?(): void;
+  /** Agent heartbeats pill above the input; null when none exist. */
+  heartbeats?: HeartbeatsPillView | null;
+  onOpenHeartbeats?(): void;
   onCopy(effect: Exclude<CopyEffect, { kind: "none" }>): void;
   /** An archived agent's unarchive progress; its callout replaces the prompt. */
   unarchive?: UnarchiveState;
@@ -121,6 +136,8 @@ export function AgentPane({
   queue?: MessageQueue;
   /** Labels a key binding from the effective table, for the queue's hints. */
   shortcut?(action: Action): string | null;
+  /** Additional working state (e.g., running subagent or background task). */
+  working?: boolean;
 }) {
   const context = useContext(ThemeContext);
   if (!context) throw Error("ThemeContext required");
@@ -257,6 +274,7 @@ export function AgentPane({
           onCopy={onCopy}
           hinting={focused && mode.kind === "hint"}
           onHintDone={() => setMode({ kind: "normal", pending: "" })}
+          working={working}
         />
       </MarkdownAssetsContext>
       <box height={1} flexShrink={0} />
@@ -280,8 +298,21 @@ export function AgentPane({
           onDefer={() => setFocus({ pane: "timeline" })}
         />
       ) : null}
-      {subagents ? (
-        <SubagentPill view={subagents} onOpen={onOpenSubagents} />
+      {backgroundWork || heartbeats || subagents ? (
+        <box height={1} flexShrink={0} flexDirection="row" gap={2}>
+          {backgroundWork ? (
+            <BackgroundWorkPill
+              view={backgroundWork}
+              onOpen={onOpenBackgroundWork}
+            />
+          ) : null}
+          {heartbeats ? (
+            <HeartbeatsPill view={heartbeats} onOpen={onOpenHeartbeats} />
+          ) : null}
+          {subagents ? (
+            <SubagentPill view={subagents} onOpen={onOpenSubagents} />
+          ) : null}
+        </box>
       ) : null}
       {!archived && queued.items.length ? (
         <QueuedMessages

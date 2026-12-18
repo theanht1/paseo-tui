@@ -1,5 +1,6 @@
 import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
 import type {
+  AgentBackgroundWorkItem,
   AgentFilesPort,
   CompletionPort,
   DirectoryPort,
@@ -14,6 +15,10 @@ import type {
 } from "./connection/ports.js";
 import type { LiveHost } from "./hosts.js";
 import type { AgentsSnapshot, WorkspaceGroup } from "./state/agents-store.js";
+import type {
+  AgentBackgroundWorkState,
+  BackgroundWorkStore,
+} from "./state/background-work.js";
 import { combineStores } from "./state/combine.js";
 import { type HostHealthEntry, hostsSummary } from "./state/host-health.js";
 import {
@@ -57,6 +62,7 @@ export interface HostSession {
   directories: DirectoryPort;
   fileContent: FileContentPort;
   subagents?: ProviderSubagentStore | undefined;
+  backgroundWork?: BackgroundWorkStore | undefined;
   usage?: UsageStore | undefined;
   history?: HistoryPort | undefined;
   workspaceRead?: WorkspaceReadPort | undefined;
@@ -97,6 +103,11 @@ const NO_USAGE: ExternalStore<UsageSnapshot> = {
 const NO_DESCRIPTORS: ExternalStore<
   ReturnType<ProviderSubagentStore["getSnapshot"]>
 > = { subscribe: () => () => {}, getSnapshot: () => [] };
+const EMPTY_BACKGROUND_WORK: ReadonlyMap<string, AgentBackgroundWorkState> =
+  new Map();
+const NO_BACKGROUND_WORK: ExternalStore<
+  ReadonlyMap<string, AgentBackgroundWorkState>
+> = { subscribe: () => () => {}, getSnapshot: () => EMPTY_BACKGROUND_WORK };
 
 function byRecency(left: WorkspaceGroup, right: WorkspaceGroup) {
   return (
@@ -290,6 +301,17 @@ export function createMultiHost(
     sources: hosts,
     store: (host: Host) => host.live.session.subagents ?? NO_DESCRIPTORS,
     merge: (values) => values.flatMap(({ value }) => value),
+  });
+  const backgroundWorkStates = combineStores({
+    sources: hosts,
+    store: (host: Host) =>
+      host.live.session.backgroundWork ?? NO_BACKGROUND_WORK,
+    merge(values): ReadonlyMap<string, AgentBackgroundWorkState> {
+      const merged = new Map<string, AgentBackgroundWorkState>();
+      for (const { value } of values)
+        for (const [agentId, state] of value) merged.set(agentId, state);
+      return merged;
+    },
   });
 
   function find(id: string): Host | null {
@@ -593,6 +615,26 @@ export function createMultiHost(
     timelinePort: (parentAgentId: string, subagentId: string) =>
       subagentsOf(parentAgentId).timelinePort(parentAgentId, subagentId),
   };
+  const backgroundWork = {
+    subscribe: backgroundWorkStates.subscribe,
+    getSnapshot: backgroundWorkStates.getSnapshot,
+    track(agentId: string) {
+      const host = find(agentId);
+      host?.live.session.backgroundWork?.track(agentId);
+    },
+    async stopItem(agentId: string, item: AgentBackgroundWorkItem) {
+      await find(agentId)?.live.session.backgroundWork?.stopItem(agentId, item);
+    },
+    dismissStop(agentId: string, stopToken: string) {
+      find(agentId)?.live.session.backgroundWork?.dismissStop(
+        agentId,
+        stopToken,
+      );
+    },
+    retry(agentId: string) {
+      find(agentId)?.live.session.backgroundWork?.retry(agentId);
+    },
+  };
 
   /** The session each timeline store was opened on. */
   const servedBy = new WeakMap<TimelineStore, HostSession>();
@@ -631,6 +673,7 @@ export function createMultiHost(
     catalog,
     terminalStream,
     subagents,
+    backgroundWork,
     terminals: {
       ref: (id: string) => known(id).live.session.terminals.ref(id),
     } satisfies HostSession["terminals"],

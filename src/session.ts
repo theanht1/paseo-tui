@@ -1,6 +1,7 @@
 import type { PaseoAgent } from "@getpaseo/client";
 import type { Connection } from "./connection/connect.js";
 import { createAgentsStore } from "./state/agents-store.js";
+import { createBackgroundWorkStore } from "./state/background-work.js";
 import { createLabelCatalog } from "./state/label-catalog.js";
 import { createAgentPort, createAgentsPort } from "./state/ports.js";
 import { createProviderCatalog } from "./state/provider-catalog.js";
@@ -65,6 +66,15 @@ export function createSession(connection: Connection) {
   const subagents = connection.subagents
     ? createProviderSubagentStore(connection.subagents)
     : undefined;
+  const backgroundWork = connection.backgroundWork
+    ? createBackgroundWorkStore(connection.backgroundWork)
+    : undefined;
+  const stopBgDisconnect = backgroundWork
+    ? status.subscribe(() => {
+        if (status.getSnapshot().status !== "connected")
+          backgroundWork.disconnect();
+      })
+    : undefined;
   void agents.load();
   void directory.load();
   return {
@@ -85,6 +95,7 @@ export function createSession(connection: Connection) {
     timelines,
     openTimeline,
     subagents,
+    backgroundWork,
     usage,
     history: connection.history,
     workspaceRead: connection.workspaceRead,
@@ -96,6 +107,7 @@ export function createSession(connection: Connection) {
     async close() {
       usage?.close();
       subagents?.close();
+      stopBgDisconnect?.();
       timelines.close();
       status.close();
       await Promise.all([
@@ -103,6 +115,7 @@ export function createSession(connection: Connection) {
         directory.close(),
         providers.close(),
         labels?.close(),
+        backgroundWork?.close(),
       ]);
     },
   };

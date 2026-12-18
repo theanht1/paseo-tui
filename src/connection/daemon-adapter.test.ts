@@ -2,6 +2,7 @@ import type { createHostClient } from "@getpaseo/client/node";
 import type { AgentProviderNotice } from "@getpaseo/protocol/agent-types";
 import { expect, test } from "vitest";
 import {
+  createBackgroundWorkAdapter,
   createCompletionAdapter,
   createDaemonAdapter,
   createDirectoryAdapter,
@@ -574,4 +575,114 @@ test("lists a path's directory through the file explorer, rooted at that directo
     { name: "lib", kind: "directory" },
   ]);
   expect(calls).toEqual([["~/repo/src", "."]]);
+});
+
+test("gates background work on agentBackgroundWork and strips stop tokens without agentBackgroundWorkStop", async () => {
+  const calls: unknown[] = [];
+  let released = 0;
+  let observed: {
+    snapshot?(): void;
+    update?(message: { type: string; payload?: unknown }): void;
+    error?(error: unknown): void;
+  } = {};
+  const item = {
+    id: "job-1",
+    kind: "shell",
+    description: "Run tests",
+    command: "npm test",
+    startedAt: "2026-11-04T00:00:00Z",
+    canStop: true,
+    stopToken: "tok-1",
+  };
+  const daemon = (features?: {
+    agentBackgroundWork?: boolean;
+    agentBackgroundWorkStop?: boolean;
+  }) => ({
+    getLastServerInfoMessage: () => (features ? { features } : null),
+    async listAgentBackgroundWork(agentId: string) {
+      calls.push(["list", agentId]);
+      return [item];
+    },
+    async stopAgentBackgroundWork(
+      agentId: string,
+      target: typeof item,
+    ): Promise<void> {
+      calls.push(["stop", agentId, target.id, target.stopToken]);
+    },
+    observeAgentBackgroundWork() {
+      calls.push(["observe"]);
+      return {
+        subscribe(observer: typeof observed) {
+          observed = observer;
+          return () => {};
+        },
+        async release() {
+          released++;
+        },
+      };
+    },
+  });
+
+  expect(createBackgroundWorkAdapter(daemon())).toBeNull();
+  expect(createBackgroundWorkAdapter(daemon({}))).toBeNull();
+
+  const readOnly = createBackgroundWorkAdapter(
+    daemon({ agentBackgroundWork: true }),
+  );
+  if (!readOnly) throw Error("Expected read-only background work adapter");
+  expect(readOnly.canStop).toBe(false);
+  expect(await readOnly.list("alpha")).toEqual([
+    {
+      id: "job-1",
+      kind: "shell",
+      description: "Run tests",
+      command: "npm test",
+      startedAt: "2026-11-04T00:00:00Z",
+    },
+  ]);
+  await expect(readOnly.stop("alpha", item)).rejects.toThrow(
+    /agentBackgroundWorkStop/,
+  );
+
+  const updates: unknown[] = [];
+  const stopSub = readOnly.observe({
+    snapshot: () => updates.push("snapshot"),
+    update: (agentId, items) => updates.push(["update", agentId, items]),
+    error: (error) => updates.push(["error", error]),
+  });
+  observed.snapshot?.();
+  observed.update?.({
+    type: "agent.background_work.update",
+    payload: { agentId: "alpha", items: [item] },
+  });
+  observed.update?.({ type: "agent_update" });
+  observed.error?.(Error("boom"));
+  expect(updates).toEqual([
+    "snapshot",
+    [
+      "update",
+      "alpha",
+      [
+        {
+          id: "job-1",
+          kind: "shell",
+          description: "Run tests",
+          command: "npm test",
+          startedAt: "2026-11-04T00:00:00Z",
+        },
+      ],
+    ],
+    ["error", Error("boom")],
+  ]);
+  await stopSub();
+  expect(released).toBe(1);
+
+  const full = createBackgroundWorkAdapter(
+    daemon({ agentBackgroundWork: true, agentBackgroundWorkStop: true }),
+  );
+  if (!full) throw Error("Expected full background work adapter");
+  expect(full.canStop).toBe(true);
+  expect(await full.list("alpha")).toEqual([item]);
+  await full.stop("alpha", item);
+  expect(calls).toContainEqual(["stop", "alpha", "job-1", "tok-1"]);
 });

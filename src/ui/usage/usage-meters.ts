@@ -141,6 +141,7 @@ function balanceText(balance: Balance): string {
 }
 function problemText(report: Exclude<Report, Available>): string {
   if (report.status === "error") return report.error;
+  if (report.status === "not_fetched") return "Not fetched yet";
   switch (report.problem.kind) {
     case "no_quota":
       return report.problem.detail;

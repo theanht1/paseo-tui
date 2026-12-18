@@ -79,13 +79,13 @@ describe("subagents", () => {
   ) {
     const tab = test.renderer.root.findDescendantById(`tab:${key}`);
     if (!tab) return null;
-    const label = rowText(test, `tab:${key}`);
-    const span = test
-      .captureSpans()
-      .lines[tab.y]?.spans.find(
-        (candidate) =>
-          label.includes(candidate.text.trim()) && candidate.text.trim(),
-      );
+    const line = test.captureSpans().lines[tab.y];
+    let col = 0;
+    const span = line?.spans.find((candidate) => {
+      const start = col;
+      col += candidate.width;
+      return start <= tab.x + 1 && tab.x + 1 < col;
+    });
     const active = RGBA.fromHex(createTheme({}).tabActiveBg);
     return (
       span?.bg.toInts().slice(0, 3).join(",") ===
@@ -180,5 +180,62 @@ describe("subagents", () => {
         (b) => b.keys === "s" && b.action.type === "subagents.open",
       ),
     ).toBe(true);
+  });
+
+  it("shows working status in the workspace, tab, and timeline while a subagent runs", async () => {
+    const provider = providerStore();
+    const { app, test } = await setup(
+      family,
+      24,
+      false,
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { subagents: provider.store },
+    );
+    app.stdin.write("\r");
+    await settleUntil(() => app.lastFrame(), "◆ 2 subagents · 1 working");
+    const spinner = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
+    expect(rowText(test, "workspace:one")).toMatch(spinner);
+    expect(rowText(test, "tab:agent:alpha")).toMatch(spinner);
+    expect(rowText(test, "timeline-working:alpha")).toContain("Working…");
+
+    // Opening the running provider subagent also shows Working… in its tab and timeline.
+    app.stdin.write("s");
+    await settle();
+    app.stdin.write("j");
+    app.stdin.write("\r");
+    await settleUntil(() => app.lastFrame(), "parser lives in src");
+    expect(rowText(test, "tab:subagent:alpha:task")).toMatch(spinner);
+    expect(rowText(test, "timeline-working:task")).toContain("Working…");
+
+    // Once the subagent completes, the working indicators clear.
+    provider.push.handler?.({
+      kind: "upsert",
+      subagent: {
+        id: "task",
+        parentAgentId: "alpha",
+        provider: "claude",
+        title: "Explore",
+        description: "Find the parser",
+        status: "completed",
+        createdAt: "2026-11-03T00:00:05Z",
+        updatedAt: "2026-11-03T00:00:10Z",
+        toolCallId: null,
+      },
+    });
+    await settle();
+    expect(
+      test.renderer.root.findDescendantById("timeline-working:task"),
+    ).toBeFalsy();
+    app.stdin.write("1");
+    await settleUntil(() => app.lastFrame(), "hello alpha");
+    expect(
+      test.renderer.root.findDescendantById("timeline-working:alpha"),
+    ).toBeFalsy();
+    expect(rowText(test, "tab:agent:alpha")).not.toMatch(spinner);
+    expect(rowText(test, "workspace:one")).not.toMatch(spinner);
   });
 });

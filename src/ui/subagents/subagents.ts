@@ -1,7 +1,9 @@
 import type { PaseoAgent } from "@getpaseo/client";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
+import { isAgentBusy } from "@getpaseo/protocol/agent-state-bucket";
 import type { ProviderSubagent } from "../../connection/ports.js";
 import { agentName } from "../agent/agent-display.js";
+import type { Indicator } from "../agent/attention.js";
 import type { TimelineAgent } from "../timeline/TimelineView.js";
 
 /** The Paseo app merges delegated Paseo agents (parent label) with provider-owned subagents. */
@@ -154,4 +156,45 @@ export function providerHeader(
     cwd: descriptor.cwd ?? parentCwd,
     activeTurn: null,
   };
+}
+/** Agent IDs that currently have at least one running provider or delegated Paseo subagent. */
+export function agentsWithRunningSubagents(
+  agents: readonly PaseoAgent[],
+  descriptors: readonly ProviderSubagent[],
+): ReadonlySet<string> {
+  const running = new Set<string>();
+  const parentById = new Map<string, string>();
+  for (const agent of agents) {
+    if (agent.archivedAt != null) continue;
+    const parent = parentAgentId(agent);
+    if (parent) parentById.set(agent.id, parent);
+  }
+  function markAncestors(agentId: string) {
+    const visited = new Set<string>([agentId]);
+    let parent = parentById.get(agentId);
+    while (parent && !visited.has(parent)) {
+      visited.add(parent);
+      running.add(parent);
+      parent = parentById.get(parent);
+    }
+  }
+  for (const descriptor of descriptors) {
+    if (descriptor.status !== "running") continue;
+    running.add(descriptor.parentAgentId);
+    markAncestors(descriptor.parentAgentId);
+  }
+  for (const agent of agents) {
+    if (agent.archivedAt != null || !isAgentBusy(agent)) continue;
+    markAncestors(agent.id);
+  }
+  return running;
+}
+/** Tab status indicator for a provider-owned subagent. */
+export function providerSubagentIndicator(
+  descriptor: ProviderSubagent,
+): Indicator {
+  if (descriptor.status === "running") return { kind: "working" };
+  if (descriptor.status === "failed")
+    return { kind: "unread", reason: "error" };
+  return { kind: "none" };
 }

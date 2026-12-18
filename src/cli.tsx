@@ -312,6 +312,7 @@ async function main() {
                 browser={systemBrowser(process.platform, nodeBrowserRunner)}
                 isRemoteAgent={merged.isRemoteAgent}
                 subagents={merged.subagents}
+                backgroundWork={merged.backgroundWork}
                 diffTool={diffTool}
                 editor={config.editor ?? DEFAULT_EDITOR}
                 fileEditor={config.fileEditor ?? DEFAULT_FILE_EDITOR}

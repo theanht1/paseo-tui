@@ -1,6 +1,7 @@
 import type { PaseoAgent } from "@getpaseo/client";
 import {
   getWorkspaceStateBucketPriority,
+  isAgentBusy,
   type WorkspaceStateBucket,
 } from "@getpaseo/protocol/agent-state-bucket";
 import { createEmitter } from "../../state/emitter.js";
@@ -21,6 +22,8 @@ type AttentionFields = Pick<
   | "attentionReason"
   | "attentionTimestamp"
   | "pendingPermissions"
+  | "backgroundWork"
+  | "waitingOn"
 >;
 
 function attentionKey(agent: AttentionFields): string {
@@ -30,6 +33,7 @@ function attentionKey(agent: AttentionFields): string {
 export function agentIndicator(
   agent: AttentionFields,
   acknowledged: ReadonlySet<string>,
+  runningSubagents?: ReadonlySet<string>,
 ): Indicator {
   if (agent.pendingPermissions.some((request) => request.kind === "question"))
     return { kind: "question" };
@@ -38,7 +42,8 @@ export function agentIndicator(
     (agent.requiresAttention === true && agent.attentionReason === "permission")
   )
     return { kind: "permission" };
-  if (agent.status === "running") return { kind: "working" };
+  if (isAgentBusy(agent) || runningSubagents?.has(agent.id))
+    return { kind: "working" };
   if (
     agent.requiresAttention === true &&
     (agent.attentionReason === "finished" ||
@@ -52,9 +57,10 @@ export function agentIndicator(
 export function groupIndicator(
   agents: readonly AttentionFields[],
   acknowledged: ReadonlySet<string>,
+  runningSubagents?: ReadonlySet<string>,
 ): Indicator {
   return agents
-    .map((agent) => agentIndicator(agent, acknowledged))
+    .map((agent) => agentIndicator(agent, acknowledged, runningSubagents))
     .reduce<Indicator>(
       (best, indicator) =>
         precedence(indicator) < precedence(best) ? indicator : best,
@@ -122,9 +128,12 @@ export function indicatorBucket(indicator: Indicator): WorkspaceStateBucket {
 export function workspaceBucket(
   agents: readonly AttentionFields[],
   acknowledged: ReadonlySet<string>,
+  runningSubagents?: ReadonlySet<string>,
 ): WorkspaceStateBucket {
   return agents
-    .map((agent) => indicatorBucket(agentIndicator(agent, acknowledged)))
+    .map((agent) =>
+      indicatorBucket(agentIndicator(agent, acknowledged, runningSubagents)),
+    )
     .reduce<WorkspaceStateBucket>(
       (best, bucket) =>
         getWorkspaceStateBucketPriority(bucket) <

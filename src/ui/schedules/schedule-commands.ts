@@ -125,7 +125,7 @@ function newScheduleItem(deps: ScheduleDeps, id: string): CommandItem {
   };
 }
 
-function schedulesStep(
+export function schedulesStep(
   deps: ScheduleDeps,
   view: ScheduleView = { bucket: "active", hostId: null },
 ): CommandStep {

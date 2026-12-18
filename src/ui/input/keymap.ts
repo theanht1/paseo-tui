@@ -51,6 +51,8 @@ export type Action =
         | "hint.cancel"
         | "prompt.edit"
         | "subagents.open"
+        | "backgroundWork.open"
+        | "heartbeats.open"
         | "workspace.create"
         | "workspace.rename"
         | "tab.create"

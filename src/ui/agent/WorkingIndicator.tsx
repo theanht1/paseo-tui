@@ -30,25 +30,29 @@ export function Spinner({ color }: { color: string }) {
 export function StatusGlyph({
   indicator,
   idle,
+  color,
 }: {
   indicator: Indicator;
   idle: string;
+  /** Overrides the glyph color (e.g., `theme.cursorFg` on the bright cursor row). */
+  color?: string;
 }) {
   const context = useContext(ThemeContext);
   if (!context) throw Error("ThemeContext required");
   const { status } = context.theme;
   switch (indicator.kind) {
     case "question":
-      return <span fg={foregroundProp(status.question)}>?</span>;
+      return <span fg={foregroundProp(color ?? status.question)}>?</span>;
     case "permission":
-      return <span fg={foregroundProp(status.attention)}>!</span>;
+      return <span fg={foregroundProp(color ?? status.attention)}>!</span>;
     case "working":
-      return <Spinner color={status.running} />;
+      return <Spinner color={color ?? status.running} />;
     case "unread":
       return (
         <span
           fg={foregroundProp(
-            indicator.reason === "error" ? status.error : status.attention,
+            color ??
+              (indicator.reason === "error" ? status.error : status.attention),
           )}
         >
           ●

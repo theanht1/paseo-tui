@@ -17,6 +17,7 @@ export function readAction(
       return canMarkUnread ? { kind: "unread", title: "Mark as unread" } : null;
     case "needs_input":
     case "running":
+    case "waiting":
       return null;
   }
 }

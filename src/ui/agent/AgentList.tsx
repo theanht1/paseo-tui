@@ -167,6 +167,9 @@ export function AgentList({
                             indicators.get(workspace.id) ?? { kind: "none" }
                           }
                           idle={workspace.id === openId ? "›" : " "}
+                          {...(workspace.id === selectedId
+                            ? { color: theme.cursorFg }
+                            : {})}
                         />
                         {count > 1 ? count : ""}{" "}
                         {workspace.title || workspace.name}

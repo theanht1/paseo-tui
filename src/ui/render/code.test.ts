@@ -8,7 +8,7 @@ describe("code highlighting", () => {
   it.each([
     ["ts", "x.ts"],
     ["py", "x.py"],
-    ["sh", null],
+    ["sh", "x.sh"],
     ["go", "x.go"],
     ["rust", "x.rs"],
     ["json", "x.json"],

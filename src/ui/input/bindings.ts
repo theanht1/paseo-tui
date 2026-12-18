@@ -603,6 +603,20 @@ export const BINDINGS: readonly Binding[] = [
     description: "Subagents",
   },
   {
+    keys: "b",
+    modes: ["normal"],
+    context: "pane",
+    action: { type: "backgroundWork.open" },
+    description: "Background work",
+  },
+  {
+    keys: "h",
+    modes: ["normal"],
+    context: "pane",
+    action: { type: "heartbeats.open" },
+    description: "Heartbeats",
+  },
+  {
     keys: "T",
     modes: ["normal"],
     action: { type: "tab.createTerminal" },

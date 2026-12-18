@@ -1,4 +1,5 @@
 import type { PaseoAgent } from "@getpaseo/client";
+import { RGBA } from "@opentui/core";
 import { expect, it } from "vitest";
 import type { CreateAgentInput } from "../state/ports.js";
 import {
@@ -10,6 +11,7 @@ import {
 } from "../test/app-harness.js";
 import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
+import { createTheme } from "./render/theme.js";
 
 it("closes empty unfocused help with q, leaves normal q inert, and requires a second Ctrl-C", async () => {
   const { app, ports } = await setup();
@@ -1286,22 +1288,31 @@ it("archives a workspace from its context menu without waiting for a directory e
 });
 it("scrolls the shortcut list with j/k and G/gg in normal mode instead of typing", async () => {
   const { app, test } = await setup(agents, 24);
+  function modalFrame() {
+    const modal = test.renderer.root.findDescendantById("shortcut-modal");
+    if (!modal) throw Error("Missing shortcut modal");
+    return app
+      .lastFrame()
+      .split("\n")
+      .slice(modal.y, modal.y + modal.height)
+      .map((line) => line.slice(modal.x, modal.x + modal.width))
+      .join("\n");
+  }
   app.stdin.write("?");
   await settle();
-  const first = app.lastFrame();
+  const first = modalFrame();
   expect(first).toContain("Keyboard shortcuts");
   for (const key of ["j", "j", "j"]) app.stdin.write(key);
   await settle();
-  const scrolled = app.lastFrame();
+  const scrolled = modalFrame();
   expect(scrolled).not.toEqual(first);
-  expect(test.renderer.root.findDescendantById("shortcut-modal")).toBeDefined();
   app.stdin.write("G");
   await settle();
-  expect(app.lastFrame()).toContain("Insert: Enter send");
+  expect(modalFrame()).toContain("Insert: Enter send");
   app.stdin.write("g");
   app.stdin.write("g");
   await settle();
-  expect(app.lastFrame()).toEqual(first);
+  expect(modalFrame()).toEqual(first);
 });
 
 it("moves the sidebar cursor half a page with Ctrl-d / Ctrl-u and to the ends with G / gg", async () => {
@@ -1378,4 +1389,27 @@ it("says so when there is no workspace to go back to", async () => {
   await settleUntil(app.lastFrame, "No previous workspace");
   expect(app.lastFrame()).toContain("No previous workspace");
   expect(app.lastFrame()).toContain("hello alpha");
+});
+
+it("renders the selected workspace loading spinner with cursorFg so it contrasts against cursorBg", async () => {
+  const running = [
+    agent("alpha", { cwd: "/repo/one", workspaceId: "one", status: "running" }),
+    agent("gamma", { cwd: "/repo/two", workspaceId: "two", status: "running" }),
+  ];
+  const { test } = await setup(running);
+  const theme = createTheme({});
+  const rgb = (hex: string) => RGBA.fromHex(hex).toInts().slice(0, 3).join(",");
+  function spinnerSpan(id: string) {
+    const row = test.renderer.root.findDescendantById(id);
+    if (!row) throw Error(`Missing ${id}`);
+    const line = test.captureSpans().lines[row.y];
+    return line?.spans.find((span) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.test(span.text));
+  }
+  const selected = spinnerSpan("workspace:one");
+  const unselected = spinnerSpan("workspace:two");
+  expect(selected?.fg.toInts().slice(0, 3).join(",")).toBe(rgb(theme.cursorFg));
+  expect(selected?.bg.toInts().slice(0, 3).join(",")).toBe(rgb(theme.cursorBg));
+  expect(unselected?.fg.toInts().slice(0, 3).join(",")).toBe(
+    rgb(theme.status.running),
+  );
 });

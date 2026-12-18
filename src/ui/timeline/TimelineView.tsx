@@ -353,6 +353,7 @@ export function TimelineView({
   onCopy = () => {},
   hinting = false,
   onHintDone = () => {},
+  working = false,
 }: {
   store: TimelineStore;
   agent: TimelineAgent;
@@ -365,6 +366,8 @@ export function TimelineView({
   /** File-hint mode is active for this pane. */
   hinting?: boolean;
   onHintDone?(): void;
+  /** Additional working state (e.g., running subagent or background work while turn is idle). */
+  working?: boolean;
 }) {
   const context = useContext(ThemeContext);
   if (!context) throw Error("ThemeContext required");
@@ -776,6 +779,9 @@ export function TimelineView({
     (mode) => mode.id === agent.currentModeId,
   )?.label;
   const thinking = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId;
+  const isWorking =
+    snapshot.turn.kind !== "stopping" &&
+    (snapshot.turn.kind === "running" || working);
   return (
     <box ref={root} flexDirection="column" flexGrow={1} minHeight={1}>
       <text
@@ -788,8 +794,7 @@ export function TimelineView({
         <strong>{agentName(agent)}</strong>{" "}
         {snapshot.turn.kind === "stopping" ? (
           <span fg={foregroundProp(context.theme.warn)}>■ stopping</span>
-        ) : snapshot.turn.kind === "running" ||
-          agent.status === "initializing" ? (
+        ) : isWorking || agent.status === "initializing" ? (
           <WorkingIndicator />
         ) : null}{" "}
         {agent.provider}
@@ -886,7 +891,7 @@ export function TimelineView({
             </box>
           </box>
         ))}
-        {snapshot.turn.kind === "running" ? (
+        {isWorking ? (
           <text
             id={`timeline-working:${agent.id}`}
             height={1}
@@ -894,9 +899,14 @@ export function TimelineView({
             fg={foregroundProp(context.theme.muted)}
           >
             <WorkingIndicator
-              key={snapshot.turn.turnId ?? "running"}
+              key={
+                snapshot.turn.kind === "running"
+                  ? (snapshot.turn.turnId ?? "running")
+                  : "working"
+              }
               showElapsed
               startedAt={
+                snapshot.turn.kind === "running" &&
                 agent.activeTurn?.startedAt &&
                 agent.activeTurn.turnId === snapshot.turn.turnId
                   ? Date.parse(agent.activeTurn.startedAt)
