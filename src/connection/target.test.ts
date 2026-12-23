@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resolveListen, resolveTarget } from "./target.js";
+import { resolveLocalEndpoint, resolveTarget } from "./target.js";
 
 describe("resolveTarget", () => {
   it("defaults to the local Paseo home", () => {
@@ -66,7 +66,7 @@ describe("resolveTarget", () => {
   });
 });
 
-describe("resolveListen", () => {
+describe("resolveLocalEndpoint", () => {
   let home: string;
 
   beforeEach(async () => {
@@ -77,7 +77,39 @@ describe("resolveListen", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  it("reads the listen address and tolerates unknown fields", async () => {
+  it("prefers ownerEndpoint over listen when both are present", async () => {
+    await writeFile(
+      join(home, "paseo.pid"),
+      JSON.stringify({
+        listen: "127.0.0.1:6767",
+        ownerEndpoint: "/tmp/paseo-501/owner.sock",
+        pid: 42,
+      }),
+    );
+    expect(resolveLocalEndpoint(home)).toEqual({
+      kind: "owner",
+      connection: "/tmp/paseo-501/owner.sock",
+      listen: "127.0.0.1:6767",
+    });
+  });
+
+  it("accepts ownerEndpoint when listen is null or absent", async () => {
+    await writeFile(
+      join(home, "paseo.pid"),
+      JSON.stringify({
+        listen: null,
+        ownerEndpoint: "/tmp/paseo-501/owner.sock",
+        pid: 42,
+      }),
+    );
+    expect(resolveLocalEndpoint(home)).toEqual({
+      kind: "owner",
+      connection: "/tmp/paseo-501/owner.sock",
+      listen: null,
+    });
+  });
+
+  it("falls back to listen and tolerates unknown fields", async () => {
     await writeFile(
       join(home, "paseo.pid"),
       JSON.stringify({
@@ -86,11 +118,29 @@ describe("resolveListen", () => {
         future: true,
       }),
     );
-    expect(resolveListen(home)).toBe("unix:///tmp/paseo.sock");
+    expect(resolveLocalEndpoint(home)).toEqual({
+      kind: "listen",
+      connection: "unix:///tmp/paseo.sock",
+    });
+  });
+
+  it("falls back to listen when ownerEndpoint is blank", async () => {
+    await writeFile(
+      join(home, "paseo.pid"),
+      JSON.stringify({
+        listen: "127.0.0.1:6767",
+        ownerEndpoint: "  ",
+        pid: 42,
+      }),
+    );
+    expect(resolveLocalEndpoint(home)).toEqual({
+      kind: "listen",
+      connection: "127.0.0.1:6767",
+    });
   });
 
   it("explains how to recover when the pid file is missing", () => {
-    expect(() => resolveListen(home)).toThrow(
+    expect(() => resolveLocalEndpoint(home)).toThrow(
       `Paseo daemon is not running for ${home} (no paseo.pid). Start Paseo, or pass --host.`,
     );
   });
@@ -102,9 +152,10 @@ describe("resolveListen", () => {
     "{}",
     '{"listen":42}',
     '{"listen":" "}',
-  ])("rejects an unreadable listen address: %s", async (content) => {
+    '{"listen":null,"ownerEndpoint":" "}',
+  ])("rejects an unreadable endpoint: %s", async (content) => {
     await writeFile(join(home, "paseo.pid"), content);
-    expect(() => resolveListen(home)).toThrow(
+    expect(() => resolveLocalEndpoint(home)).toThrow(
       `Paseo daemon is not running for ${home} (no paseo.pid). Start Paseo, or pass --host.`,
     );
   });

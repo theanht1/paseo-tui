@@ -42,7 +42,11 @@ import type {
   WorkspacePinPort,
   WorkspaceReadPort,
 } from "./ports.js";
-import { type HostTarget, resolveListen } from "./target.js";
+import {
+  type HostTarget,
+  type LocalEndpoint,
+  resolveLocalEndpoint,
+} from "./target.js";
 
 export interface Connection {
   api: PaseoApi;
@@ -75,6 +79,77 @@ export interface Connection {
   close(): Promise<void>;
 }
 
+export interface ConnectionPlan {
+  connection: string;
+  label: string;
+  password: string | null;
+  /** Home directory to read `local-credential` from; null for owner IPC or password auth. */
+  localCredentialHome: string | null;
+}
+
+function describeLocal(
+  endpoint: LocalEndpoint,
+  parsedDescription: string,
+): string {
+  if (endpoint.kind === "owner" && endpoint.listen) {
+    try {
+      return parseHostTarget(endpoint.listen).description.replace(
+        /^tcp:\/\//,
+        "",
+      );
+    } catch {
+      // Fall back to the owner socket description if listen cannot be parsed.
+    }
+  }
+  return parsedDescription.replace(/^tcp:\/\//, "");
+}
+
+export function planConnection(
+  target: HostTarget,
+  options: {
+    name?: string | null;
+    savedPassword?: string | null;
+    envPassword?: string;
+    resolveLocal?: (home: string) => LocalEndpoint;
+  } = {},
+): ConnectionPlan {
+  const {
+    name = null,
+    savedPassword = null,
+    envPassword = process.env.PASEO_PASSWORD,
+    resolveLocal = resolveLocalEndpoint,
+  } = options;
+  if (target.kind === "home") {
+    const local = resolveLocal(target.home);
+    const parsed = parseHostTarget(local.connection);
+    const label = `local (${describeLocal(local, parsed.description)})`;
+    if (local.kind === "owner") {
+      return {
+        connection: local.connection,
+        label,
+        password: null,
+        localCredentialHome: null,
+      };
+    }
+    const password = savedPassword || parsed.password || envPassword || null;
+    return {
+      connection: local.connection,
+      label,
+      password,
+      localCredentialHome: password ? null : target.home,
+    };
+  }
+  const parsed = parseHostTarget(target.connection);
+  const label = name ? `${name} (${parsed.description})` : parsed.description;
+  const password = savedPassword || parsed.password || envPassword || null;
+  return {
+    connection: target.connection,
+    label,
+    password,
+    localCredentialHome: null,
+  };
+}
+
 /**
  * `name` labels a saved host (`build (tcp://…)`); `password` is its daemon's, ahead of
  * one in the address and then PASEO_PASSWORD.
@@ -84,26 +159,20 @@ export async function connect(
   name: string | null = null,
   savedPassword: string | null = null,
 ): Promise<Connection> {
-  const connection =
-    target.kind === "home" ? resolveListen(target.home) : target.connection;
-  const parsed = parseHostTarget(connection);
-  const label =
-    target.kind === "home"
-      ? `local (${parsed.description.replace(/^tcp:\/\//, "")})`
-      : name
-        ? `${name} (${parsed.description})`
-        : parsed.description;
-  const password =
-    savedPassword || parsed.password || process.env.PASEO_PASSWORD;
+  const { connection, label, password, localCredentialHome } = planConnection(
+    target,
+    { name, savedPassword },
+  );
   const daemon = createHostClient(connection, {
     clientId: `paseo-tui-${randomUUID()}`,
     clientType: "cli",
     appVersion: packageJson.version,
     ...(password ? { password } : {}),
-    ...(!password && target.kind === "home"
+    ...(localCredentialHome
       ? {
           localCredential: () =>
-            readLocalCredentialForTarget(target.home, connection) ?? undefined,
+            readLocalCredentialForTarget(localCredentialHome, connection) ??
+            undefined,
         }
       : {}),
     reconnect: { enabled: true },

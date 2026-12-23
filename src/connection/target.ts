@@ -41,7 +41,11 @@ export function resolveTarget(
   return { kind: "home", home: resolve(expanded) };
 }
 
-export function resolveListen(home: string): string {
+export type LocalEndpoint =
+  | { kind: "owner"; connection: string; listen: string | null }
+  | { kind: "listen"; connection: string };
+
+export function resolveLocalEndpoint(home: string): LocalEndpoint {
   const message = `Paseo daemon is not running for ${home} (no paseo.pid). Start Paseo, or pass --host.`;
   let lock: unknown;
   try {
@@ -49,14 +53,24 @@ export function resolveListen(home: string): string {
   } catch {
     throw new Error(message);
   }
-  if (
-    typeof lock !== "object" ||
-    lock === null ||
-    !("listen" in lock) ||
-    typeof lock.listen !== "string" ||
-    !lock.listen.trim()
-  ) {
+  if (typeof lock !== "object" || lock === null || Array.isArray(lock)) {
     throw new Error(message);
   }
-  return lock.listen;
+  const ownerEndpoint =
+    "ownerEndpoint" in lock &&
+    typeof lock.ownerEndpoint === "string" &&
+    lock.ownerEndpoint.trim()
+      ? lock.ownerEndpoint.trim()
+      : null;
+  const listen =
+    "listen" in lock && typeof lock.listen === "string" && lock.listen.trim()
+      ? lock.listen.trim()
+      : null;
+  if (ownerEndpoint) {
+    return { kind: "owner", connection: ownerEndpoint, listen };
+  }
+  if (listen) {
+    return { kind: "listen", connection: listen };
+  }
+  throw new Error(message);
 }
