@@ -34,11 +34,12 @@ export type TimelinePage = Pick<
   | "gap"
   | "hasNewer"
   | "agent"
+  | "retirements"
 > & {
   window: Pick<AgentTimelinePage["window"], "maxSeq">;
   entries: readonly Pick<
     AgentTimelinePage["entries"][number],
-    "seqEnd" | "timestamp" | "item"
+    "seqEnd" | "timestamp" | "item" | "turnId" | "sourceSeqRanges"
   >[];
 };
 export interface AgentsList extends Omit<PaseoAgentListResult, "subscription"> {

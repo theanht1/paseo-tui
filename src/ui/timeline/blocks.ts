@@ -93,7 +93,7 @@ export function isExpandable(block: Block): boolean {
 
 /** `owners`, when given, receives the block key of every user and assistant message row. */
 export function toBlocks(
-  rows: readonly { seq: number; item: TimelineItem }[],
+  rows: readonly { seq: number; start?: number; item: TimelineItem }[],
   owners?: Map<number, string>,
 ): Block[] {
   const latest = new Map<string, ToolCallTimelineItem>();
@@ -102,7 +102,7 @@ export function toBlocks(
       latest.set(item.callId, item);
   const seen = new Set<string>();
   const blocks: Block[] = [];
-  for (const { seq, item } of rows) {
+  for (const { seq, start = seq, item } of rows) {
     if (!isKnown(item)) {
       blocks.push({ kind: "unknown", key: `unknown:${seq}`, type: item.type });
       continue;
@@ -136,7 +136,7 @@ export function toBlocks(
     if (item.type === "assistant_message" || item.type === "reasoning") {
       const kind = item.type === "reasoning" ? "reasoning" : "assistant";
       const previous = blocks.at(-1);
-      const key = previous?.kind === kind ? previous.key : `${kind}:${seq}`;
+      const key = previous?.kind === kind ? previous.key : `${kind}:${start}`;
       if (previous?.kind === kind) previous.text += item.text;
       else blocks.push({ kind, key, text: item.text });
       if (kind === "assistant") owners?.set(seq, key);

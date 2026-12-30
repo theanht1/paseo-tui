@@ -187,7 +187,7 @@ export type ProviderSubagentTimelinePage = Pick<
 > & {
   rows: readonly Pick<
     TimelinePayload["rows"][number],
-    "seq" | "seqEnd" | "timestamp" | "item"
+    "seq" | "seqEnd" | "timestamp" | "item" | "sourceSeqRanges"
   >[];
 };
 export type ProviderSnapshotEntry =

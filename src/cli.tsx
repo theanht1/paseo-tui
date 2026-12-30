@@ -21,6 +21,10 @@ import { createMultiHost, windowLabel } from "./multi-host.js";
 import { shutdown } from "./shutdown.js";
 import type { HostHealthEntry } from "./state/host-health.js";
 import { hostsPath, loadHostRegistry } from "./state/host-registry.js";
+import {
+  createTimelineCache,
+  timelineCachePath,
+} from "./state/timeline-cache.js";
 import { App } from "./ui/App.js";
 import {
   filePreferenceStorage,
@@ -210,15 +214,22 @@ async function main() {
     filePreferenceStorage(thinkingPreferencePath(process.env, homedir())),
   );
   const hostsFile = hostsPath(process.env, homedir());
+  const timelineCache = createTimelineCache({
+    directory: timelineCachePath(process.env, homedir()),
+    file: filePreferenceStorage,
+  });
   const hosts = createHosts({
     schedule: timerSchedule,
-    initial: { target, live: connectedHost(await connect(target)) },
+    initial: {
+      target,
+      live: connectedHost(await connect(target), timelineCache),
+    },
     registry: await loadHostRegistry(
       filePreferenceStorage(hostsFile),
       hostsFile,
     ),
     open: async (saved, label, password) =>
-      connectedHost(await connect(saved, label, password)),
+      connectedHost(await connect(saved, label, password), timelineCache),
   });
   const merged = createMultiHost(hosts);
   const commands = createCommandRegistry();
@@ -354,7 +365,14 @@ async function main() {
       // Temp cleanup must not block saving preferences.
     }
     await shutdown(
-      [thinkingPreference, layouts, order, labelFilter, newWorkspaceMemory],
+      [
+        thinkingPreference,
+        layouts,
+        order,
+        labelFilter,
+        newWorkspaceMemory,
+        timelineCache,
+      ],
       () => hosts.close(),
     );
   }

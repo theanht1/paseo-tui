@@ -6,6 +6,7 @@ import { createLabelCatalog } from "./state/label-catalog.js";
 import { createAgentPort, createAgentsPort } from "./state/ports.js";
 import { createProviderCatalog } from "./state/provider-catalog.js";
 import { createProviderSubagentStore } from "./state/provider-subagents.js";
+import type { TimelineCache } from "./state/timeline-cache.js";
 import { createTimelineRegistry } from "./state/timeline-registry.js";
 import { createTimelineStore } from "./state/timeline-store.js";
 import { createUsageStore } from "./state/usage-store.js";
@@ -16,7 +17,10 @@ import {
 } from "./ui/workspace/workspace-actions.js";
 import { createWorkspaceDirectory } from "./ui/workspace/workspace-directory.js";
 
-export function createSession(connection: Connection) {
+export function createSession(
+  connection: Connection,
+  timelineCache?: TimelineCache,
+) {
   const management = createWorkspaceActions(
     managementApi(connection.api, {
       renameAgent: connection.daemon.renameAgent,
@@ -60,6 +64,7 @@ export function createSession(connection: Connection) {
         connection.daemon,
         connection.agentFeatures,
       ),
+      timelineCache?.forAgent(agent.id),
     );
   }
   const timelines = createTimelineRegistry(openTimeline);

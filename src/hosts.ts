@@ -14,6 +14,7 @@ import {
   type Schedule,
 } from "./state/host-health.js";
 import { type HostRegistry, splitPassword } from "./state/host-registry.js";
+import type { TimelineCache } from "./state/timeline-cache.js";
 import type {
   HostOption,
   HostScope,
@@ -371,8 +372,11 @@ export function createHosts<L extends HostLive>(options: {
 }
 
 /** A host's daemon connection and the session over it. */
-export function connectedHost(connection: Connection) {
-  const session = createSession(connection);
+export function connectedHost(
+  connection: Connection,
+  timelineCache?: TimelineCache,
+) {
+  const session = createSession(connection, timelineCache);
   return {
     connection,
     session,

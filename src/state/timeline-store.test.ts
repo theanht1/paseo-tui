@@ -1,133 +1,17 @@
-import type { PaseoAgent, PaseoAgentTimelineEvent } from "@getpaseo/client";
-import type {
-  AgentPermissionRequest,
-  AgentPermissionResponse,
-} from "@getpaseo/protocol/agent-types";
+import type { PaseoAgentTimelineEvent } from "@getpaseo/client";
+import type { AgentPermissionRequest } from "@getpaseo/protocol/agent-types";
 import { describe, expect, it, vi } from "vitest";
-import type { TimelineCursor } from "../connection/ports.js";
+import { deferred, FakeAgent, settle } from "../test/fake-agent-port.js";
 import { agent, page } from "../test/fixtures.js";
-import type { AgentPort, TimelinePage } from "./ports.js";
+import type { TimelinePage } from "./ports.js";
 import { createTimelineStore } from "./timeline-store.js";
 
-function deferred<T>() {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-class FakeAgent implements AgentPort {
-  handler: ((event: PaseoAgentTimelineEvent) => void) | null = null;
-  ready = Promise.resolve();
-  tail: TimelinePage = page([1, 2]);
-  tailResult: Promise<TimelinePage> | null = null;
-  afterPages: TimelinePage[] = [];
-  afterCalls: TimelineCursor[] = [];
-  tailCalls: number[] = [];
-  current: PaseoAgent | null = agent("a");
-  sent: string[] = [];
-  sendError: Error | null = null;
-  responded: string[] = [];
-  responseResult: Promise<void> = Promise.resolve();
-  modeError: Error | null = null;
-  notice: string | null = null;
-  modes: string[] = [];
-  models: string[] = [];
-  names: string[] = [];
-  archives = 0;
-  async setMode(id: string) {
-    this.modes.push(id);
-    if (this.modeError) throw this.modeError;
-    return this.notice;
-  }
-  async setModel(id: string) {
-    this.models.push(id);
-  }
-  features: [string, boolean][] = [];
-  featureError: Error | null = null;
-  async setFeature(id: string, value: boolean) {
-    this.features.push([id, value]);
-    if (this.featureError) throw this.featureError;
-  }
-  async rename(name: string) {
-    this.names.push(name);
-  }
-  async archive() {
-    this.archives++;
-  }
-  cancels = 0;
-  released = 0;
-  subscribe(handler: (event: PaseoAgentTimelineEvent) => void) {
-    this.handler = handler;
-    return Object.assign(
-      () => {
-        this.released++;
-        this.handler = null;
-      },
-      { ready: this.ready },
-    );
-  }
-  async fetchTail(limit: number) {
-    this.tailCalls.push(limit);
-    return this.tailResult ?? this.tail;
-  }
-  async fetchAfter(cursor: TimelineCursor) {
-    this.afterCalls.push(cursor);
-    const next = this.afterPages.shift();
-    if (!next) throw new Error("No catch-up page");
-    return next;
-  }
-  async send(text: string) {
-    if (this.sendError) throw this.sendError;
-    this.sent.push(text);
-  }
-  steered: string[] = [];
-  async steer(text: string) {
-    if (this.sendError) throw this.sendError;
-    this.steered.push(text);
-  }
-  interrupted: string[] = [];
-  async interrupt(text: string) {
-    this.interrupted.push(text);
-  }
-  async respondToPermission(id: string, _response: AgentPermissionResponse) {
-    await this.responseResult;
-    this.responded.push(id);
-  }
-  cancelResult: Promise<void> = Promise.resolve();
-  async cancel() {
-    this.cancels++;
-    await this.cancelResult;
-  }
-  snapshot() {
-    return this.current;
-  }
-  push(event: PaseoAgentTimelineEvent) {
-    this.handler?.(event);
-  }
-  timeline(seq: number, epoch = "epoch") {
-    this.push({
-      agentId: "a",
-      epoch,
-      seq,
-      timestamp: "2026-11-03T00:00:00Z",
-      event: {
-        type: "timeline",
-        provider: "codex",
-        item: { type: "assistant_message", text: String(seq) },
-      },
-    });
-  }
-}
 const permission: AgentPermissionRequest = {
   id: "p",
   name: "write",
   kind: "tool",
   provider: "codex",
 };
-async function settle() {
-  await new Promise<void>((resolve) => setImmediate(resolve));
-}
 function sequences(store: ReturnType<typeof createTimelineStore>) {
   return store.getSnapshot().rows.map((row) => row.seq);
 }
@@ -266,6 +150,78 @@ describe("timeline store", () => {
     expect(port.afterCalls).toEqual([{ epoch: "epoch", seq: 2 }]);
     expect(sequences(store)).toEqual([1, 2, 3, 4]);
   });
+  it("reloads the tail when a live rewind retires rows", async () => {
+    const port = new FakeAgent();
+    const store = createTimelineStore(port);
+    await store.open();
+    port.tail = page([1]);
+    port.push({
+      agentId: "a",
+      event: { type: "rewind", epoch: "epoch", seq: 3, retireFromSeq: 2 },
+    });
+    await settle();
+    expect(sequences(store)).toEqual([1]);
+  });
+  it("reloads the tail when catch-up crosses a rewind", async () => {
+    const port = new FakeAgent();
+    const store = createTimelineStore(port);
+    await store.open();
+    port.tail = page([1, 4]);
+    port.afterPages = [
+      page([4], { retirements: [{ seq: 3, retireFromSeq: 2 }] }),
+    ];
+    port.push({
+      agentId: "a",
+      subscriptionId: "restored",
+      event: { type: "subscription_restored" },
+    });
+    await settle();
+    expect(sequences(store)).toEqual([1, 4]);
+  });
+  it.each(["assistant_message", "reasoning"] as const)(
+    "replaces the part of a streamed %s that catch-up returns whole",
+    async (type) => {
+      const port = new FakeAgent();
+      const store = createTimelineStore(port);
+      await store.open();
+      port.push({
+        agentId: "a",
+        epoch: "epoch",
+        seq: 3,
+        timestamp: "t",
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type, text: "Hel" },
+        },
+      });
+      const [entry] = page([5]).entries;
+      if (!entry) throw Error("missing entry");
+      port.afterPages = [
+        page([5], {
+          entries: [
+            {
+              ...entry,
+              seqStart: 3,
+              item: { type, text: "Hello" },
+              sourceSeqRanges: [{ startSeq: 3, endSeq: 5 }],
+            },
+          ],
+        }),
+      ];
+      port.push({
+        agentId: "a",
+        subscriptionId: "restored",
+        event: { type: "subscription_restored" },
+      });
+      await settle();
+      expect(sequences(store)).toEqual([1, 2, 5]);
+      expect(store.getSnapshot().rows.at(-1)?.item).toEqual({
+        type,
+        text: "Hello",
+      });
+    },
+  );
   it("seeds permissions, adds requests once, and removes resolved requests", async () => {
     const port = new FakeAgent();
     port.current = agent("a", { pendingPermissions: [permission] });
@@ -345,7 +301,14 @@ describe("timeline store", () => {
   });
   it("caps rows at the latest 500 without losing its sequence cursor", async () => {
     const port = new FakeAgent();
-    port.tail = page(Array.from({ length: 500 }, (_, i) => i + 1));
+    const seqs = Array.from({ length: 500 }, (_, i) => i + 1);
+    port.tail = page(seqs, {
+      // Prompts: the daemon would join adjacent replies of one turn into one row.
+      entries: page(seqs).entries.map((entry) => ({
+        ...entry,
+        item: { type: "user_message", text: String(entry.seqEnd) },
+      })),
+    });
     const store = createTimelineStore(port);
     await store.open();
     port.timeline(501);

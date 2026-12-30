@@ -814,6 +814,9 @@ export function TimelineView({
       {snapshot.status === "loading" ? (
         <text fg={foregroundProp(context.theme.fg)}>Loading history…</text>
       ) : null}
+      {snapshot.status === "updating" ? (
+        <text fg={foregroundProp(context.theme.muted)}>Updating…</text>
+      ) : null}
       {snapshot.status === "error" ? (
         <text fg={foregroundProp(context.theme.fg)}>
           Timeline error: {snapshot.error}. Press Enter on the agent to reopen.

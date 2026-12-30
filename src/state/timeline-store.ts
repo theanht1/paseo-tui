@@ -11,11 +11,15 @@ import type {
 } from "../connection/ports.js";
 import { createEmitter } from "./emitter.js";
 import type { AgentHistoryPort, AgentPort, TimelinePage } from "./ports.js";
+import { lastRows } from "./timeline-rows.js";
 
 export interface TimelineRow {
   seq: number;
   timestamp: string;
   item: AgentTimelineItem;
+  turnId?: string | undefined;
+  /** The first sequence of a row joined from several chunks; `seq` is the last. */
+  start?: number;
 }
 export type TurnState =
   | { kind: "idle" }
@@ -40,10 +44,25 @@ interface TimelineContents {
 export type TimelineSnapshot = TimelineContents &
   (
     | { status: "loading"; epoch: null; error: null }
+    /** Showing the cached rows while the latest ones are fetched. */
+    | { status: "updating"; epoch: string; error: null }
     | { status: "ready"; epoch: string; error: null }
     | { status: "error"; epoch: string | null; error: string }
     | { status: "closed"; epoch: string | null; error: string | null }
   );
+
+/** What is kept of a timeline between openings. */
+export interface CachedTimeline {
+  epoch: string;
+  /** The last sequence `rows` cover. */
+  seq: number;
+  rows: readonly TimelineRow[];
+}
+/** One agent's saved timeline. Neither operation rejects or throws. */
+export interface TimelineCacheEntry {
+  load(): Promise<CachedTimeline | null>;
+  save(timeline: CachedTimeline): void;
+}
 
 function snapshotTurn(agent: PaseoAgent | null): TurnState {
   if (agent?.status === "running")
@@ -60,11 +79,43 @@ function pageRows(page: TimelinePage): TimelineRow[] {
     seq: entry.seqEnd,
     timestamp: entry.timestamp,
     item: entry.item,
+    turnId: entry.turnId,
   }));
   return rows.sort((a, b) => a.seq - b.seq);
 }
+/** The rows held can't be extended by this page: history was reset, or a rewind retired some. */
+function needsTail(page: TimelinePage, epoch: string): boolean {
+  return (
+    page.reset ||
+    page.staleCursor ||
+    page.gap ||
+    page.epoch !== epoch ||
+    (page.retirements?.length ?? 0) > 0
+  );
+}
+/**
+ * The rows without the parts of streamed messages the page returns whole: the daemon
+ * folds a message's chunks into one row. (Tool call updates merge by call id when shown.)
+ */
+function withoutRefetched(
+  rows: readonly TimelineRow[],
+  page: TimelinePage,
+): readonly TimelineRow[] {
+  const ranges = page.entries
+    .filter(
+      ({ item }) =>
+        item.type === "assistant_message" || item.type === "reasoning",
+    )
+    .flatMap((entry) => entry.sourceSeqRanges);
+  return rows.filter(
+    ({ seq }) =>
+      !ranges.some((range) => seq >= range.startSeq && seq <= range.endSeq),
+  );
+}
 
 const MAX_LIVE_ROWS = 500;
+/** Rows fetched per page when opening or catching up, and kept in the cache. */
+const PAGE = 200;
 /** How long an acknowledged stop may take before the pane offers a retry. */
 const STOP_STALL_MS = 5000;
 const OLDER_PAGE = 200;
@@ -77,7 +128,11 @@ export interface ForkSeed {
 }
 
 export type TimelineStore = ReturnType<typeof createTimelineStore>;
-export function createTimelineStore(port: AgentPort) {
+/** With a `cache`, the last-seen rows show at once and only newer ones are fetched. */
+export function createTimelineStore(
+  port: AgentPort,
+  cache?: TimelineCacheEntry,
+) {
   const emitter = createEmitter();
   const agent = port.snapshot();
   let snapshot: TimelineSnapshot = {
@@ -96,14 +151,16 @@ export function createTimelineStore(port: AgentPort) {
   let buffered: PaseoAgentTimelineEvent[] | null = [];
   let queue = Promise.resolve();
   let opening: Promise<void> | null = null;
+  /** Settled once the cached rows, if any, show. */
+  let shown: Promise<void> = Promise.resolve();
   /** Oldest sequence paged in by `reveal`; rows from it on survive the live-row cap. */
   let floor: number | null = null;
   /** Older history has all been paged in since the last tail fetch. */
   let complete = false;
-  function cap(rows: TimelineRow[]) {
+  function cap(rows: readonly TimelineRow[]) {
     const start = floor;
     return start === null
-      ? rows.slice(-MAX_LIVE_ROWS)
+      ? lastRows(rows, MAX_LIVE_ROWS)
       : rows.filter((row) => row.seq >= start);
   }
 
@@ -144,7 +201,7 @@ export function createTimelineStore(port: AgentPort) {
     };
   }
   async function refetchTail() {
-    const page = await port.fetchTail(200);
+    const page = await port.fetchTail(PAGE);
     if (!isActive()) return;
     if (page.error) throw new Error(page.error);
     floor = null;
@@ -173,22 +230,17 @@ export function createTimelineStore(port: AgentPort) {
       ...seedAgent(page),
       status: "ready",
       epoch: page.epoch,
-      rows: cap([...snapshot.rows, ...rows]),
+      rows: cap([...withoutRefetched(snapshot.rows, page), ...rows]),
       error: null,
     });
   }
   async function catchUp() {
     while (isActive() && cursor) {
       const before = cursor;
-      const page = await port.fetchAfter(before, 200);
+      const page = await port.fetchAfter(before, PAGE);
       if (!isActive()) return;
       if (page.error) throw new Error(page.error);
-      const reset =
-        page.reset ||
-        page.staleCursor ||
-        page.gap ||
-        page.epoch !== before.epoch;
-      if (reset) {
+      if (needsTail(page, before.epoch)) {
         await refetchTail();
         return;
       }
@@ -217,6 +269,7 @@ export function createTimelineStore(port: AgentPort) {
       seq,
       timestamp: payload.timestamp,
       item: payload.event.item,
+      turnId: payload.event.turnId,
     };
     cursor = { epoch, seq };
     publish({
@@ -241,6 +294,7 @@ export function createTimelineStore(port: AgentPort) {
         if ("timestamp" in payload) await timeline(payload);
         return;
       case "replacement":
+      case "rewind":
         await refetchTail();
         return;
       case "subscription_restored":
@@ -297,7 +351,10 @@ export function createTimelineStore(port: AgentPort) {
   function receive(payload: PaseoAgentTimelineEvent) {
     if (!isActive()) return;
     if (payload.event.type === "error") {
-      fail(payload.event.error);
+      const { error } = payload.event;
+      // A host that fails first must not hide the cached rows.
+      if (buffered) void shown.then(() => fail(error));
+      else fail(error);
       return;
     }
     if (buffered) {
@@ -306,7 +363,28 @@ export function createTimelineStore(port: AgentPort) {
     }
     queue = queue.then(() => process(payload)).catch(fail);
   }
+  async function showCached() {
+    const cached = await cache?.load();
+    if (!cached || !isActive()) return;
+    cursor = { epoch: cached.epoch, seq: cached.seq };
+    publish({
+      ...snapshot,
+      status: "updating",
+      epoch: cached.epoch,
+      rows: cached.rows,
+      error: null,
+    });
+  }
+  /** Brings cached rows up to date; far behind, the newest page replaces them. */
+  async function refresh(from: TimelineCursor) {
+    const page = await port.fetchAfter(from, PAGE);
+    if (!isActive()) return;
+    if (page.error) throw new Error(page.error);
+    if (page.hasNewer || needsTail(page, from.epoch)) await refetchTail();
+    else appendPage(page);
+  }
   async function bootstrap() {
+    shown = showCached();
     try {
       const subscription = port.subscribe(receive);
       release = subscription;
@@ -314,9 +392,10 @@ export function createTimelineStore(port: AgentPort) {
         stopSubscription();
         return;
       }
-      await subscription.ready;
+      await Promise.all([subscription.ready, shown]);
       if (!isActive()) return;
-      await refetchTail();
+      if (cursor) await refresh(cursor);
+      else await refetchTail();
       while (isActive() && buffered && buffered.length > 0) {
         const payload = buffered.shift();
         if (payload) await process(payload);
@@ -326,6 +405,7 @@ export function createTimelineStore(port: AgentPort) {
         phase = "ready";
       }
     } catch (error) {
+      await shown;
       fail(error);
     }
   }
@@ -334,6 +414,8 @@ export function createTimelineStore(port: AgentPort) {
     if (phase !== "new") return Promise.resolve();
     phase = "opening";
     opening = bootstrap();
+    // Paging older rows in waits, as the update may replace every row.
+    queue = opening;
     return opening;
   }
   async function action(operation: () => Promise<void>) {
@@ -558,6 +640,7 @@ export function createTimelineStore(port: AgentPort) {
   function close() {
     if (phase === "closed") return;
     clearStall();
+    if (cursor) cache?.save({ ...cursor, rows: lastRows(snapshot.rows, PAGE) });
     phase = "closed";
     buffered = null;
     stopSubscription();

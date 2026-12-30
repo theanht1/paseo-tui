@@ -26,6 +26,7 @@ function page(result: ProviderSubagentTimelinePage): TimelinePage {
       seqEnd: row.seqEnd ?? row.seq,
       timestamp: row.timestamp,
       item: row.item,
+      sourceSeqRanges: row.sourceSeqRanges ?? [],
     })),
   };
 }
