@@ -393,6 +393,18 @@ These appear only when the daemon advertises their `server_info` features; updat
 - **Rewind to prompt…** (`rewind` and `agentTimelinePromptIndex`) lists earlier prompts, newest first. Pick one, pick conversation, files or both (only the modes the provider supports), then confirm. The agent returns to the state before that prompt.
 - **Fork from prompt…** (`agentForkContext`, `agentForkContextCursor` and `agentTimelinePromptIndex`, for agents with a known model) creates a new agent with the same provider, model, mode, thinking and directory. It gets the chat history before the chosen prompt as context. Type a new prompt, or leave it empty to resend the chosen one.
 
+**Switch provider…** continues the focused agent's chat on another provider: pick the provider, model, mode and thinking. An idle agent switches at once (`imperativeProviderSwitch`, host 0.23 or newer). While a turn runs or messages are queued, choose between switching with your next message and interrupting to switch now. Hosts with only `providerSwitching` switch with a message. The chat marks the switch with a line such as `── Switched from claude/opus to codex · 12 items transferred`.
+
+**Reload agent** reopens the provider session to pick up new skills, MCP servers or login status. It asks first when a turn is running, because the reload interrupts it.
+
+**Import session…** lists recent provider sessions from the workspace's directory, with provider, age and folder (`importSessionSearch` and `importSessionWorkspaceTarget`). Type to search, and pick one to import it and open its tab. **Show all sessions on …** lists every directory on that host; a session from another directory opens in that directory's own workspace.
+
+**Archive subagent** archives the subagent in the focused pane, or asks which one when its parent is focused; **Archive finished subagents** archives all that are done. Archiving a Paseo child agent asks for confirmation. A provider's own subagents can be archived once they finish (`providerSubagentArchive`, host 0.23 or newer); an open tab of one stays readable.
+
+### Agent profiles
+
+Profiles saved on a host (`agentProfiles`) are listed first in the Provider step of a new agent, tab or workspace on that host; picking one fills in the model, mode and thinking and skips to the title. **Save agent as profile…** saves the focused agent's settings under a name. **Agent profiles…** applies a profile to the focused agent (`agentConfigApply`), renames it or removes it. Applying a profile of another provider switches the chat to it, and a profile's system prompt only takes effect on new agents. Edit system prompts, notes, icons and order in the Paseo app.
+
 ### Creating agents
 
 With catalog access, **New agent with provider…** picks a provider, model and mode, followed by an optional title and first prompt. It uses the focused agent's workspace; from an empty pane it first asks for an existing workspace. Default models and modes appear first, and an empty title lets the daemon name the agent.

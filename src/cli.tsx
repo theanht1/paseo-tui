@@ -304,6 +304,7 @@ async function main() {
                 refresh={merged.refresh}
                 refreshProviders={merged.refreshProviders}
                 catalog={merged.catalog}
+                agentTools={merged.agentTools}
                 timelines={merged.timelines}
                 queues={merged.queues}
                 commands={commands}

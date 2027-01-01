@@ -3,6 +3,7 @@ import type {
   AgentAttachmentsPort,
   AgentBackgroundWorkItem,
   AgentFilesPort,
+  AgentToolsPort,
   AttachmentPort,
   CompletionPort,
   DirectoryPort,
@@ -42,6 +43,7 @@ import {
 } from "./state/timeline-registry.js";
 import type { TimelineStore } from "./state/timeline-store.js";
 import type { UsageSnapshot, UsageStore } from "./state/usage-store.js";
+import type { AgentTools, HostTools } from "./ui/agent/agent-tools.js";
 import { mergeHosts } from "./ui/hosts/merge.js";
 import type { ScheduleHosts } from "./ui/schedules/schedule-deps.js";
 import type { ExternalStore } from "./ui/use-store.js";
@@ -59,9 +61,10 @@ export interface HostSession {
   management: WorkspaceActions;
   agentsPort: Pick<
     AgentsPort,
-    "providers" | "models" | "modes" | "onProvidersChange"
+    "providers" | "models" | "modes" | "onProvidersChange" | "profiles"
   >;
   refreshProviders(): Promise<void>;
+  agentTools: AgentToolsPort;
   clearAttention(agentId: string): Promise<void>;
   refresh(): Promise<void>;
   openTimeline(agent: PaseoAgent): TimelineStore;
@@ -601,6 +604,27 @@ export function createMultiHost(
       (
         (focused ? find(focused) : null) ?? first()
       ).live.session.agentsPort.onProvidersChange(listener),
+    profiles: async () => current().live.session.agentsPort.profiles?.() ?? [],
+  };
+  function hostTools(host: Host): HostTools {
+    const { agentTools, agentsPort } = host.live.session;
+    const { sessions } = agentTools;
+    return {
+      label: host.label,
+      catalog: agentsPort,
+      port: {
+        ...agentTools,
+        sessions: sessions && {
+          list: sessions.list,
+          import: async (session, workspaceId) =>
+            owned(host, await sessions.import(session, workspaceId)),
+        },
+      },
+    };
+  }
+  const agentTools: AgentTools = {
+    forAgent: (agentId) => hostTools(owner(agentId)),
+    forWorkspace: (workspaceId) => hostTools(owner(workspaceId)),
   };
   const stream = (id: string) => known(id).live.session.terminalStream;
   const terminalStream: TerminalStreamPort = {
@@ -720,6 +744,7 @@ export function createMultiHost(
     labels,
     management,
     catalog,
+    agentTools,
     terminalStream,
     subagents,
     backgroundWork,

@@ -19,6 +19,7 @@ import type {
 } from "./state/label-catalog.js";
 import type { UsageSnapshot, UsageStore } from "./state/usage-store.js";
 import { FakeAgentQueuePort, queueItem } from "./test/fake-agent-queue.js";
+import { FakeAgentTools } from "./test/fake-agent-tools.js";
 import { agent, NO_PROJECT_ACTIONS, timelineStore } from "./test/fixtures.js";
 import { createManagementController } from "./ui/management-controller.js";
 import type { ExternalStore } from "./ui/use-store.js";
@@ -64,6 +65,7 @@ function host(
     usage?: UsageStore;
     labels?: LabelCatalog;
     queues?: AgentQueues;
+    agentTools?: HostSession["agentTools"];
   },
 ): LiveHost<{ session: HostSession }> {
   const { calls } = options;
@@ -131,6 +133,7 @@ function host(
     clearAttention: record("clearAttention"),
     refresh: record("refresh"),
     refreshProviders: record("refreshProviders"),
+    agentTools: options.agentTools ?? new FakeAgentTools().port,
     openTimeline(opened) {
       calls.push(`${id}.openTimeline(${opened.id})`);
       return timelineStore();
@@ -216,6 +219,7 @@ function setup(
     error?: string;
     labels?: LabelCatalog;
     queues?: AgentQueues;
+    agentTools?: HostSession["agentTools"];
   } = {},
 ) {
   const calls: string[] = [];
@@ -1001,4 +1005,30 @@ it("gives an agent no host lists one empty queue that says so", async () => {
     kind: "failed",
     message: "That item's host is not connected",
   });
+});
+it("sends agent operations to the owning host, an imported agent included", async () => {
+  const build = new FakeAgentTools();
+  const { multi } = setup({ agentTools: build.port });
+  const { label, port } = multi.agentTools.forWorkspace("w2");
+  expect(label).toBe("Build");
+  const session = {
+    providerId: "codex",
+    providerLabel: "Codex",
+    providerHandleId: "h",
+    cwd: "/src/w2",
+    title: null,
+    firstPromptPreview: null,
+    lastPromptPreview: null,
+    lastActivityAt: "2026-11-01T00:00:00Z",
+  };
+  const imported = await port.sessions?.import(session, "w2");
+  await multi.agentTools.forAgent(imported?.id ?? "").port.reload("imported");
+  expect(build.calls).toEqual([
+    ["import", "h", "w2"],
+    ["reload", "imported"],
+  ]);
+});
+it("refuses agent operations on an offline host at once", () => {
+  const { multi } = setup({ status: fixed({ status: "disconnected" }) });
+  expect(() => multi.agentTools.forAgent("a2")).toThrow("Build is offline");
 });

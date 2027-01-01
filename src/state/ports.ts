@@ -14,6 +14,8 @@ import type {
 import type { DaemonAdapter } from "../connection/daemon-adapter.js";
 import type {
   AgentFeaturesPort,
+  AgentOptions,
+  AgentProfile,
   AgentTimelinePage,
   ForkAttachment,
   MessageExtras,
@@ -76,6 +78,9 @@ export interface CreateAgentInput {
   model: string;
   modeId: string | null;
   thinkingOptionId?: string;
+  /** Provider options and system prompt from an agent profile. */
+  options?: AgentOptions;
+  systemPrompt?: string;
   /** Context for the first prompt, such as a fork's chat history. */
   attachments?: readonly ForkAttachment[];
   cwd: string;
@@ -92,6 +97,8 @@ export interface AgentsPort {
   modes(provider: string): Promise<CatalogMode[]>;
   /** Called when the provider list may have changed (a snapshot update). */
   onProvidersChange(listener: () => void): () => void;
+  /** The host's saved agent profiles; absent when its daemon has none (`agentProfiles`). */
+  profiles?(): Promise<readonly AgentProfile[]>;
   list(): Promise<AgentsList>;
   onUpdate(handler: (update: PaseoAgentUpdate) => void): () => void;
 }

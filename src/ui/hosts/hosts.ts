@@ -20,7 +20,7 @@ export interface HostScope {
   actions: WorkspaceActions;
   catalog: Pick<
     AgentsPort,
-    "providers" | "models" | "modes" | "onProvidersChange"
+    "providers" | "models" | "modes" | "onProvidersChange" | "profiles"
   >;
   /** Draft slash commands and files for prompts written before the agent exists. */
   completions: CompletionPort;

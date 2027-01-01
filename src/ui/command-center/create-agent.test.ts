@@ -303,3 +303,74 @@ it("says providers are loading and re-lists them when the catalog changes", () =
   at(listeners, 0)();
   expect(relisted).toBe(1);
 });
+
+describe("agent profiles in the Provider step", () => {
+  const planner = {
+    id: "p",
+    name: "Planner",
+    provider: "codex",
+    modeId: "auto",
+    systemPrompt: "Plan first.",
+    options: { fast: true },
+  };
+  it("lists them first and creates with the profile's settings", async () => {
+    const { deps, inputs } = fixture();
+    const items = await choices(
+      createAgentStep({
+        ...deps,
+        profiles: async () => [
+          planner,
+          { id: "o", name: "Offline one", provider: "offline" },
+        ],
+      }),
+    );
+    expect(items.map(({ title, subtitle }) => [title, subtitle])).toEqual([
+      ["Planner", "profile · Codex · Auto · 1 option · system prompt"],
+      ["Offline", "Sign in"],
+      ["Codex", ""],
+    ]);
+    submit(submit(at(items, 0).run(), "Title"), "go");
+    await Promise.resolve();
+    expect(inputs).toEqual([
+      {
+        cwd: "/repo",
+        provider: "codex",
+        model: "best",
+        modeId: "auto",
+        options: { fast: true },
+        systemPrompt: "Plan first.",
+        title: "Title",
+        prompt: "go",
+      },
+    ]);
+  });
+  it("still lists the providers when the profiles can't be read", async () => {
+    const { deps } = fixture();
+    const items = await choices(
+      createAgentStep({
+        ...deps,
+        profiles: async () => {
+          throw Error("not allowed");
+        },
+      }),
+    );
+    expect(items.map(({ title }) => title)).toEqual([
+      "Agent profiles are unavailable",
+      "Offline",
+      "Codex",
+    ]);
+    expect(items[0]?.subtitle).toBe("not allowed");
+  });
+  it("leaves them out of flows that only pick settings", async () => {
+    const { deps } = fixture();
+    const items = await choices(
+      agentConfigurationStep(
+        { ...deps, profiles: async () => [planner] },
+        "/repo",
+        () => {},
+        { settingsOnly: true },
+      ),
+    );
+    expect(items.map(({ title }) => title)).toEqual(["Offline", "Codex"]);
+  });
+});

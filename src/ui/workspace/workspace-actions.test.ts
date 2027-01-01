@@ -126,6 +126,9 @@ it("creates a project worktree with the requested initial agent and creates tabs
       },
     },
   });
+  const profile = { options: { fast_mode: true }, systemPrompt: "Plan first." };
+  await actions.createAgent(workspace, { ...input, ...profile });
+  expect(calls.pop()).toMatchObject({ options: { config: profile } });
   await actions.renameWorkspace(workspace, " New name ");
   expect(calls[2]).toEqual({ id: "w", title: "New name" });
   expect((await actions.createTerminal(workspace)).workspaceId).toBe("w");

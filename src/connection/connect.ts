@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient, parseHostTarget } from "@getpaseo/client/node";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import packageJson from "../../package.json" with { type: "json" };
 import { createAttachmentAdapter } from "./attachment-adapter.js";
 import {
   closeDaemon,
   createAgentFeaturesAdapter,
   createAgentQueueAdapter,
+  createAgentToolsAdapter,
   createBackgroundWorkAdapter,
   createCompletionAdapter,
   createDaemonAdapter,
@@ -34,6 +36,7 @@ import { readLocalCredentialForTarget } from "./local-credential.js";
 import type {
   AgentFeaturesPort,
   AgentQueuePort,
+  AgentToolsPort,
   AttachmentPort,
   FileContentPort,
   HistoryPort,
@@ -56,6 +59,7 @@ export interface Connection {
   api: PaseoApi;
   daemon: DaemonAdapter;
   agentFeatures: AgentFeaturesPort;
+  agentTools: AgentToolsPort;
   management: ReturnType<typeof createManagementAdapter>;
   terminalStream: ReturnType<typeof createTerminalStreamAdapter>;
   completions: ReturnType<typeof createCompletionAdapter>;
@@ -168,6 +172,7 @@ export function hostClientConfig({
     clientId: `paseo-tui-${randomUUID()}`,
     clientType: "cli",
     appVersion: packageJson.version,
+    capabilities: { [CLIENT_CAPS.providerSubagentArchive]: true },
     reconnect: { enabled: true },
   };
   if (password) config.password = password;
@@ -226,6 +231,7 @@ export async function connect(
     label,
     daemon: createDaemonAdapter(daemon),
     agentFeatures: createAgentFeaturesAdapter(daemon),
+    agentTools: createAgentToolsAdapter(daemon, api),
     management: createManagementAdapter(daemon),
     terminalStream: createTerminalStreamAdapter(daemon),
     completions: createCompletionAdapter(daemon),

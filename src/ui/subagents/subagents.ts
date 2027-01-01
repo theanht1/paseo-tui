@@ -67,6 +67,7 @@ export function subagentsOf(
       .filter(
         (descriptor) =>
           descriptor.parentAgentId === parentId &&
+          descriptor.archivedAt == null &&
           (descriptor.parentSubagentId ?? null) === null,
       )
       .map((descriptor): SubagentEntry => ({ kind: "provider", descriptor })),

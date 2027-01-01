@@ -1,13 +1,18 @@
 import type { PaseoAgent } from "@getpaseo/client";
-import type { CompletionPort } from "../../connection/ports.js";
+import type { AgentProfile, CompletionPort } from "../../connection/ports.js";
 import type {
   CatalogMode,
   CatalogModel,
   CatalogProvider,
   CreateAgentInput,
 } from "../../state/ports.js";
+import {
+  applicableProfiles,
+  profileAgentInput,
+  profileSummary,
+} from "../agent/agent-profiles.js";
 import type { ThinkingPreference } from "../agent/thinking-preference.js";
-import type { CommandStep } from "./registry.js";
+import type { CommandItem, CommandStep } from "./registry.js";
 
 export interface WorkspaceTarget {
   key: string;
@@ -16,6 +21,8 @@ export interface WorkspaceTarget {
 }
 export interface CreateDeps {
   providers(): Promise<CatalogProvider[]>;
+  /** Saved agent profiles, listed before the providers. */
+  profiles?(): Promise<readonly AgentProfile[]>;
   models(provider: string): Promise<CatalogModel[]>;
   modes(provider: string): Promise<CatalogMode[]>;
   /** Re-lists the Provider step when the host's provider snapshot changes. */
@@ -37,6 +44,7 @@ export type ConfigurationDeps = Pick<
   | "models"
   | "modes"
   | "onProvidersChange"
+  | "profiles"
   | "thinkingPreference"
   | "completions"
 >;
@@ -72,10 +80,13 @@ export interface LastConfiguration {
   model: string;
   thinkingOptionId: string | null;
 }
+function reason(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
 function first<T>(items: readonly T[], isLast: (item: T) => boolean): T[] {
   return items.toSorted((a, b) => Number(isLast(b)) - Number(isLast(a)));
 }
-/** Provider › Model › Mode › Thinking › Title › prompt; `finish` may continue with another step. */
+/** Profile, or Provider › Model › Mode › Thinking; then Title › prompt; `finish` may continue with another step. */
 export function agentConfigurationFlow(
   deps: ConfigurationDeps,
   cwd: string,
@@ -86,6 +97,52 @@ export function agentConfigurationFlow(
   },
   options: ConfigurationOptions = {},
 ): CommandStep {
+  /** The saved profiles whose provider runs; picking one skips to the title. */
+  async function profileItems(
+    cwd: string,
+    providers: readonly CatalogProvider[],
+    retry: () => CommandStep,
+  ): Promise<CommandItem[]> {
+    if (!deps.profiles || options.settingsOnly) return [];
+    const row = (id: string, title: string, subtitle: string) => ({
+      id: `profile:${id}`,
+      group: "Agents" as const,
+      title,
+      subtitle,
+    });
+    try {
+      const profiles = applicableProfiles(await deps.profiles(), providers);
+      return await Promise.all(
+        profiles.map(async (profile): Promise<CommandItem> => {
+          const provider = providers.find(({ id }) => id === profile.provider);
+          if (!provider) throw Error(`Unknown provider: ${profile.provider}`);
+          try {
+            const input = await profileAgentInput(profile, provider, deps);
+            return {
+              ...row(
+                profile.id,
+                profile.name,
+                `profile · ${await profileSummary(profile, providers, deps)}`,
+              ),
+              run: () => titleStep({ ...input, cwd }),
+            };
+          } catch (error) {
+            return {
+              ...row(profile.id, profile.name, `profile · ${reason(error)}`),
+              run: retry,
+            };
+          }
+        }),
+      );
+    } catch (error) {
+      return [
+        {
+          ...row("error", "Agent profiles are unavailable", reason(error)),
+          run: retry,
+        },
+      ];
+    }
+  }
   function providerStep(cwd: string): CommandStep {
     const step: CommandStep = {
       kind: "choice",
@@ -94,19 +151,24 @@ export function agentConfigurationFlow(
       ...(deps.onProvidersChange
         ? { subscribe: deps.onProvidersChange.bind(deps) }
         : {}),
-      items: async () =>
-        first(
-          await deps.providers(),
-          (provider) => provider.id === options.last?.provider,
-        ).map((provider) => ({
-          id: `provider:${provider.id}`,
-          group: "Agents",
-          title: provider.label,
-          subtitle:
-            provider.error ??
-            (provider.id === options.last?.provider ? "last used" : ""),
-          run: () => (provider.available ? modelStep(cwd, provider) : step),
-        })),
+      items: async () => {
+        const providers = await deps.providers();
+        return [
+          ...(await profileItems(cwd, providers, () => step)),
+          ...first(
+            providers,
+            (provider) => provider.id === options.last?.provider,
+          ).map((provider) => ({
+            id: `provider:${provider.id}`,
+            group: "Agents" as const,
+            title: provider.label,
+            subtitle:
+              provider.error ??
+              (provider.id === options.last?.provider ? "last used" : ""),
+            run: () => (provider.available ? modelStep(cwd, provider) : step),
+          })),
+        ];
+      },
     };
     return step;
   }
@@ -185,7 +247,8 @@ export function agentConfigurationFlow(
     modeId: string | null,
   ): CommandStep | undefined {
     const thinking = model.thinking;
-    if (!thinking) return titleStep(cwd, provider, model.id, modeId);
+    const settings = { cwd, provider, model: model.id, modeId };
+    if (!thinking) return titleStep(settings);
     return {
       kind: "choice",
       title: "Thinking",
@@ -209,7 +272,7 @@ export function agentConfigurationFlow(
               .join(" · "),
             run: () => {
               deps.thinkingPreference?.set(option.id);
-              return titleStep(cwd, provider, model.id, modeId, option.id);
+              return titleStep({ ...settings, thinkingOptionId: option.id });
             },
           }),
         );
@@ -217,22 +280,11 @@ export function agentConfigurationFlow(
     };
   }
   function titleStep(
-    cwd: string,
-    provider: string,
-    model: string,
-    modeId: string | null,
-    thinkingOptionId?: string,
+    settings: Omit<CreateAgentInput, "title" | "prompt">,
   ): CommandStep | undefined {
+    const { cwd, provider, model, modeId, thinkingOptionId } = settings;
     if (options.settingsOnly)
-      return finish({
-        provider,
-        model,
-        modeId,
-        ...(thinkingOptionId !== undefined ? { thinkingOptionId } : {}),
-        cwd,
-        title: null,
-        prompt: null,
-      });
+      return finish({ ...settings, title: null, prompt: null });
     return {
       kind: "input",
       title: "Title",
@@ -257,11 +309,7 @@ export function agentConfigurationFlow(
         },
         submit: (text) =>
           finish({
-            provider,
-            model,
-            modeId,
-            ...(thinkingOptionId !== undefined ? { thinkingOptionId } : {}),
-            cwd,
+            ...settings,
             title: title.trim() || null,
             prompt: text.trim() ? text : null,
           }),

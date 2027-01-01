@@ -27,6 +27,16 @@ import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import type { WorkspaceLabelDefinition } from "@getpaseo/protocol/workspace-labels";
 
 export type {
+  AgentConfigChange,
+  AgentOptions,
+  AgentProfile,
+  AgentProfilesPort,
+  AgentToolsPort,
+  ProviderSession,
+  ProviderSwitchTarget,
+  SessionImportPort,
+} from "./agent-tools.js";
+export type {
   ScheduleRun,
   ScheduleSummary,
   StoredSchedule,

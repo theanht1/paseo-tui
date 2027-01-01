@@ -35,11 +35,15 @@ export function createSession(
     connection.management.capabilities,
   );
   const providers = createProviderCatalog(connection.providers);
-  const agentsPort = createAgentsPort(
-    connection.api,
-    providers,
-    connection.management.capabilities.thinking,
-  );
+  const profiles = connection.agentTools.profiles;
+  const agentsPort = {
+    ...createAgentsPort(
+      connection.api,
+      providers,
+      connection.management.capabilities.thinking,
+    ),
+    ...(profiles ? { profiles: () => profiles.list() } : {}),
+  };
   const agents = createAgentsStore(agentsPort);
   const directory = createWorkspaceDirectory({
     ...connection.api,
@@ -91,6 +95,7 @@ export function createSession(
     refreshProviders: () => providers.refresh(),
     management,
     clearAttention: connection.daemon.clearAgentAttention,
+    agentTools: connection.agentTools,
     async refresh() {
       await Promise.all([agents.resync(), directory.resync()]);
     },

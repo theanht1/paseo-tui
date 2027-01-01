@@ -36,6 +36,8 @@ import type { ExternalStore } from "../use-store.js";
 import type { WorkspaceRow } from "../workspace/workspaces.js";
 import { featureCommands } from "./agent-features.js";
 import { historyCommands } from "./agent-history.js";
+import { agentToolsCommands } from "./agent-tools-commands.js";
+import type { AgentToolsContext } from "./agent-tools-context.js";
 import { type CreateDeps, createAgentStep } from "./create-agent.js";
 import { type LabelCommandContext, labelCommands } from "./label-commands.js";
 import { type PathContext, pathCommands } from "./path-commands.js";
@@ -103,6 +105,8 @@ export interface BuiltinContext {
   goto?(epoch: string, seq: number): void;
   /** Sends the Hunk review, or asks which agent gets it; absent when the diff tool isn't Hunk. */
   sendReview?(): CommandStep | undefined;
+  /** Switch provider, profiles, import, reload and subagent archive. */
+  agentTools?: AgentToolsContext | undefined;
   /** Asks the hosts to rediscover their providers (Refresh providers). */
   refreshProviders?(): void;
   /** Attaches to the focused agent's prompt, and removes from it. */
@@ -328,6 +332,8 @@ export function builtinSource(context: BuiltinContext): CommandSource {
           ...openTerminalSplitCommands(context.openTerminals),
         );
       items.push(...agentCommands(context), ...fileCommands(context));
+      if (context.agentTools)
+        items.push(...agentToolsCommands(context.agentTools));
       if (context.paths) items.push(...pathCommands(context.paths));
       if (context.manage) items.push(...manageCommands(context.manage));
       if (context.read) items.push(...readCommands(context.read));

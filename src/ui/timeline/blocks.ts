@@ -6,6 +6,7 @@ import {
   CLEARED_DIVIDER,
   isSessionSwitchNotice,
 } from "../agent/clear-session.js";
+import { providerSwitchText } from "./provider-switch.js";
 
 type TimelineItem = AgentTimelineItem | { type: string };
 export type PlanOutcome = "proposed" | "approved" | "rejected" | "canceled";
@@ -31,6 +32,7 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set<AgentTimelineItem["type"]>([
   "error",
   "notification",
   "compaction",
+  "provider_switch",
   "plugin",
 ]);
 
@@ -200,6 +202,13 @@ export function toBlocks(
           kind: "notice",
           key: `notice:${seq}`,
           text: `compaction ${item.status}`,
+        });
+        break;
+      case "provider_switch":
+        blocks.push({
+          kind: "notice",
+          key: `notice:${seq}`,
+          text: providerSwitchText(item),
         });
         break;
       case "plugin":

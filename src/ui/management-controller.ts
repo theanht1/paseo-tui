@@ -61,7 +61,7 @@ export interface ManagementContext {
   tab: WorkspaceTab | null;
   catalog: Pick<
     AgentsPort,
-    "providers" | "models" | "modes" | "onProvidersChange"
+    "providers" | "models" | "modes" | "onProvidersChange" | "profiles"
   > | null;
   actions: WorkspaceActions | undefined;
   thinkingPreference?: ThinkingPreference;
@@ -189,6 +189,7 @@ export function createManagementController(context: () => ManagementContext) {
     },
     onProvidersChange: (listener: () => void) =>
       context().catalog?.onProvidersChange(listener) ?? (() => {}),
+    profiles: async () => context().catalog?.profiles?.() ?? [],
   };
   function opened(workspace: WorkspaceRow, agent: PaseoAgent | null) {
     context().opened({
@@ -228,6 +229,7 @@ export function createManagementController(context: () => ManagementContext) {
         modes: (provider: string) => scope.catalog.modes(provider),
         onProvidersChange: (listener: () => void) =>
           scope.catalog.onProvidersChange(listener),
+        profiles: async () => scope.catalog.profiles?.() ?? [],
         completions: scope.completions,
       },
     };
@@ -1179,6 +1181,8 @@ export function createManagementController(context: () => ManagementContext) {
     confirmCloseTab,
     menu,
     renameMenu,
+    /** Runs one operation at a time, its message and failure in the status bar. */
+    run,
     settled: () => pending,
   };
 }

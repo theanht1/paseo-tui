@@ -7,6 +7,10 @@ export interface ScheduleHosts {
   hosts(): readonly ScheduleHost[];
 }
 /** Schedules reuse the new-agent catalog and workspaces when the App has them. */
+/** A schedule keeps only the provider settings, so a profile would lose its prompt and options. */
+function withoutProfiles({ profiles: _, ...deps }: CreateDeps): CreateDeps {
+  return deps;
+}
 export function scheduleDeps(
   hosts: readonly ScheduleHost[],
   context: {
@@ -25,7 +29,7 @@ export function scheduleDeps(
     focusedAgent: context.focusedAgent,
     open: context.open,
     workspaces: createAgent?.workspaces ?? [],
-    ...(createAgent ? { configure: createAgent } : {}),
+    ...(createAgent ? { configure: withoutProfiles(createAgent) } : {}),
     now: Date.now,
   };
 }

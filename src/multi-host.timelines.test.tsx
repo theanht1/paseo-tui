@@ -8,6 +8,7 @@ import type { AgentsSnapshot } from "./state/agents-store.js";
 import { createEmitter } from "./state/emitter.js";
 import { createTimelineStore } from "./state/timeline-store.js";
 import { FakeAgent, settle, settleUntil, setup } from "./test/app-harness.js";
+import { FakeAgentTools } from "./test/fake-agent-tools.js";
 import { agent, NO_PROJECT_ACTIONS } from "./test/fixtures.js";
 import type { DirectorySnapshot } from "./ui/workspace/workspace-directory.js";
 
@@ -98,6 +99,7 @@ function connectionTo(name: string, agents: PaseoAgent[]) {
       onProvidersChange: () => () => {},
     },
     refreshProviders: async () => {},
+    agentTools: new FakeAgentTools().port,
     clearAttention: async () => {},
     refresh: async () => {},
     openTimeline: (opened) =>

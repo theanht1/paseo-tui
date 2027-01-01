@@ -186,3 +186,16 @@ it("pages a child's older rows in, each tool call once", async () => {
     5, 2, 3, 4,
   ]);
 });
+
+it("keeps an archived subagent's descriptor, so its open chat stays", async () => {
+  const port = new FakePort();
+  const store = createProviderSubagentStore(port);
+  store.track("parent");
+  await flush();
+  const archivedAt = "2026-11-04T01:00:00Z";
+  port.handler?.({
+    kind: "upsert",
+    subagent: { ...descriptor("a", "completed"), archivedAt },
+  });
+  expect(store.getSnapshot()).toMatchObject([{ id: "a", archivedAt }]);
+});

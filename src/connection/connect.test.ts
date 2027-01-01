@@ -41,10 +41,10 @@ describe("hostClientConfig", () => {
       password: "secret",
     });
   });
-  it("keeps the client's bounded history pages", () => {
-    expect(hostClientConfig(plan)).not.toHaveProperty(
-      "capabilities.bounded_timeline_pages",
-    );
+  it("keeps the client's bounded history pages and takes archived subagents", () => {
+    expect(hostClientConfig(plan).capabilities).toEqual({
+      provider_subagent_archive: true,
+    });
   });
 });
 

@@ -252,3 +252,27 @@ test("names what a user's message carried, one per line", () => {
     "plain",
   ]);
 });
+
+test("says where a chat switched provider and what it took along", () => {
+  const item = {
+    type: "provider_switch" as const,
+    fromProvider: "claude",
+    toProvider: "codex",
+    fromModel: "opus",
+    toModel: null,
+    context: {
+      includedItems: 12,
+      truncated: true,
+      charCount: 79000,
+      budgetChars: 80000,
+      omittedReasons: ["tail_window_limit", "char_budget", "new_reason"],
+    },
+  };
+  expect(toBlocks(rows(item))).toEqual([
+    {
+      kind: "notice",
+      key: "notice:1",
+      text: "── Switched from claude/opus to codex · 12 items transferred (79,000 / 80,000 chars) · Trimmed: older history beyond window, character budget, new_reason",
+    },
+  ]);
+});

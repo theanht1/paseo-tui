@@ -15,10 +15,16 @@ import type {
   SessionOutboundMessage,
   WorkspaceRecoveryState,
 } from "@getpaseo/protocol/messages";
+import {
+  type AgentToolsApi,
+  type AgentToolsFeatures,
+  createAgentTools,
+} from "./agent-tools.js";
 import type {
   AgentBackgroundWorkItem,
   AgentFeaturesPort,
   AgentQueuePort,
+  AgentToolsPort,
   BackgroundWorkPort,
   CheckoutPort,
   CompletionPort,
@@ -1130,4 +1136,14 @@ export function createHostInfoAdapter(daemon: HostInfoDaemon): HostInfoPort {
     version: () => daemon.getLastServerInfoMessage()?.version ?? null,
     reconnect: () => daemon.ensureConnected(),
   };
+}
+
+/** Reload, provider switch, profiles, session import and subagent archive (agent-tools.ts). */
+export function createAgentToolsAdapter(
+  daemon: {
+    getLastServerInfoMessage(): { features?: AgentToolsFeatures } | null;
+  },
+  api: AgentToolsApi,
+): AgentToolsPort {
+  return createAgentTools(daemon.getLastServerInfoMessage()?.features, api);
 }

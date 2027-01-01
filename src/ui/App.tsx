@@ -50,6 +50,7 @@ import {
 import type { UsageStore } from "../state/usage-store.js";
 import { AgentPane } from "./agent/AgentPane.js";
 import { agentName, shortPath } from "./agent/agent-display.js";
+import type { AgentTools } from "./agent/agent-tools.js";
 import {
   type ArchivedViews,
   type ArchivedWorkspace,
@@ -110,6 +111,7 @@ import { createPromptAttachments } from "./attachments/prompt-attachments.js";
 import { BackgroundWorkPopup } from "./background-work/BackgroundWorkPopup.js";
 import { backgroundWorkPill } from "./background-work/background-work.js";
 import { promptJumpStep } from "./command-center/agent-history.js";
+import type { AgentToolsContext } from "./command-center/agent-tools-context.js";
 import { CommandCenter } from "./command-center/CommandCenter.js";
 import type { CreateDeps } from "./command-center/create-agent.js";
 import {
@@ -270,8 +272,10 @@ import {
 import { createSubagentTimelines } from "./subagents/subagent-timelines.js";
 import {
   agentsWithRunningSubagents,
+  parentAgentId,
   providerHeader,
   providerSubagentIndicator,
+  type SubagentEntry,
 } from "./subagents/subagents.js";
 import {
   type OpenTerminalsContext,
@@ -348,8 +352,10 @@ export interface AppProps {
   prefix?: Stroke;
   catalog?: Pick<
     AgentsPort,
-    "providers" | "models" | "modes" | "onProvidersChange"
+    "providers" | "models" | "modes" | "onProvidersChange" | "profiles"
   >;
+  /** Reload, provider switch, profiles, session import and subagent archive. */
+  agentTools?: AgentTools;
   commands?: CommandRegistry;
   clearAttention?(agentId: string): Promise<void>;
   /** Marks workspaces read or unread; absent without a daemon connection. */
@@ -457,6 +463,7 @@ export function App({
   onExit,
   commands,
   catalog,
+  agentTools,
   clearAttention = async () => {},
   workspaceRead,
   workspacePins,
@@ -2501,6 +2508,7 @@ export function App({
           models: (provider) => catalog.models(provider),
           modes: (provider) => catalog.modes(provider),
           onProvidersChange: (listener) => catalog.onProvidersChange(listener),
+          profiles: async () => catalog.profiles?.() ?? [],
           async create(workspaceId, input) {
             const workspace = workspaces.find(
               (candidate) => candidate.id === workspaceId,
@@ -2530,27 +2538,33 @@ export function App({
     ReadonlyMap<string, ClearedUsage>
   >(new Map());
   const focusedId = focusedAgent?.id;
+  const focusedProvider = focusedAgent?.provider;
   const commandPort = useMemo(
     () => (completions ? cachedCommands(completions) : undefined),
     [completions],
   );
   const usedTokens = focusedAgent?.lastUsage?.contextWindowUsedTokens;
   useEffect(() => {
-    if (!commandPort || !focusedId) return;
+    if (!commandPort || !focusedId || !focusedProvider) return;
     let live = true;
     const source = { kind: "agent", agentId: focusedId } as const;
     commandPort.opened?.(source);
     commandPort.commands(source).then(
       (list) => {
-        if (live && canClear(list))
-          setClearable((previous) => new Set(previous).add(focusedId));
+        if (live)
+          setClearable((previous) => {
+            const next = new Set(previous);
+            if (canClear(list)) next.add(focusedId);
+            else next.delete(focusedId);
+            return next;
+          });
       },
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [commandPort, focusedId]);
+  }, [commandPort, focusedId, focusedProvider]);
   const focusedClearedUsage = focusedId
     ? clearedUsage.get(focusedId)
     : undefined;
@@ -2836,9 +2850,55 @@ export function App({
         };
     }
   }
+  /** The subagent whose chat the focused pane shows: a provider's, or a Paseo child agent. */
+  function openSubagent(): SubagentEntry | null {
+    const descriptor = current ? providerView(current) : null;
+    if (descriptor) return { kind: "provider", descriptor };
+    return focusedAgent && !focusedArchived && parentAgentId(focusedAgent)
+      ? { kind: "paseo", agent: focusedAgent }
+      : null;
+  }
+  function agentToolsContext(tools: AgentTools): AgentToolsContext {
+    return {
+      tools,
+      agent: focusedArchived ? undefined : focusedAgent,
+      running:
+        focusedAgent?.status === "running" ||
+        (timeline?.getSnapshot().turn.kind ?? "idle") !== "idle",
+      queued: focusedAgent
+        ? queues.forAgent(focusedAgent.id).getSnapshot().items.length
+        : 0,
+      workspace:
+        workspaceTargets.find(({ key }) => key === focusedWorkspaceId) ?? null,
+      subagents: current ? subagentsFor(current) : null,
+      openSubagent: openSubagent(),
+      now: Date.now,
+      run(message, work) {
+        if (manager.getSnapshot().operation.kind === "running")
+          setNotice({ text: "Wait for the current operation to finish" });
+        else
+          manager.run(message, async () => {
+            const text = await work();
+            setNotice({ text });
+          });
+      },
+      recover(agentId) {
+        timelines.rebind((agent) => agent.id === agentId);
+        commandPort?.opened?.({ kind: "agent", agentId });
+      },
+      async opened(agent) {
+        reopenAgentTab(agent.id);
+        await refresh?.();
+        managementContext.current.opened({
+          tab: { kind: "agent", key: `agent:${agent.id}`, agent },
+        });
+      },
+    };
+  }
   /** The builtin Command Center source's view of this render. */
   function builtinContext() {
     return {
+      agentTools: agentTools && agentToolsContext(agentTools),
       version: versions ? { versions, hosts: hostHealth } : undefined,
       files: chatFiles,
       createAgent,

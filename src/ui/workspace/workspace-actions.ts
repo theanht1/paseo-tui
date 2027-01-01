@@ -83,6 +83,8 @@ function agentOptions(input: CreateAgentInput): PaseoAgentCreateOptions {
         : {}),
       ...(input.modeId ? { modeId: input.modeId } : {}),
       ...newAgentFeatureValues(input.provider),
+      ...(input.options ? { options: input.options } : {}),
+      ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
     },
     ...(input.title ? { title: input.title } : {}),
     ...(input.prompt ? { prompt: input.prompt } : {}),
