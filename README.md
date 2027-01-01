@@ -283,7 +283,7 @@ Right-click a workspace row for a menu of **Rename** (`r`), **Pin** / **Unpin** 
 
 Closed `mermaid` blocks (flowchart, state, sequence, class, ER and `xychart-beta`) are drawn as text diagrams; other types show as source. A markdown image of a local PNG, JPEG, WebP or GIF file on its own line (`![chart](out/chart.png)`, relative to the agent's directory) is drawn in place, up to 4 MB and at most 80x24 cells; images by URL are never fetched and stay link text.
 
-Opening an agent loads the newest 200 rows of its history. Scrolling to the top (`g g`, the mouse wheel or `Ctrl-u`) loads the next 200 older rows above them while what you are reading stays in place, so you can scroll back to the first message; a history short enough to fit on screen keeps loading until it fills the pane or reaches the start. Tool details include shell output (last 200 lines), file content (first 400 lines) and edit diffs. Unknown timeline types remain visible as `[type]`.
+Opening an agent or a subagent loads the newest rows of its history: up to 200, or fewer when they are large, as the host sends at most 512 KB at a time. Scrolling to the top (`g g`, the mouse wheel or `Ctrl-u`) loads the next older rows above them while what you are reading stays in place, so you can scroll back to the first message; a history short enough to fit on screen keeps loading until it fills the pane or reaches the start. Tool details include shell output (last 200 lines), file content (first 400 lines) and edit diffs. Unknown timeline types remain visible as `[type]`.
 
 ### Prompt editor
 

@@ -184,13 +184,15 @@ export type ProviderSubagentTimelinePage = Pick<
   | "reset"
   | "staleCursor"
   | "gap"
+  | "hasOlder"
   | "hasNewer"
+  | "startCursor"
   | "endCursor"
   | "window"
 > & {
   rows: readonly Pick<
     TimelinePayload["rows"][number],
-    "seq" | "seqEnd" | "timestamp" | "item" | "sourceSeqRanges"
+    "seq" | "seqStart" | "seqEnd" | "timestamp" | "item" | "sourceSeqRanges"
   >[];
 };
 export type ProviderSnapshotEntry =
@@ -244,7 +246,7 @@ export interface ProviderSubagentPort {
     parentAgentId: string,
     subagentId: string,
     options: {
-      direction: "tail" | "after";
+      direction: "tail" | "before" | "after";
       limit: number;
       cursor?: TimelineCursor;
     },

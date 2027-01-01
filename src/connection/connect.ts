@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient, parseHostTarget } from "@getpaseo/client/node";
-import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   closeDaemon,
@@ -166,8 +165,6 @@ export function hostClientConfig({
     clientId: `paseo-tui-${randomUUID()}`,
     clientType: "cli",
     appVersion: packageJson.version,
-    // Paging here expects whole turns and tool calls; Paseo plans to drop this mode after 2027-06-27.
-    capabilities: { [CLIENT_CAPS.boundedTimelinePages]: false },
     reconnect: { enabled: true },
   };
   if (password) config.password = password;

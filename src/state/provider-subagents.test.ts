@@ -41,8 +41,8 @@ class FakePort implements ProviderSubagentPort {
   async timeline(
     parentAgentId: string,
     subagentId: string,
-    options: { direction: "tail" | "after"; limit: number },
-  ) {
+    options: Parameters<ProviderSubagentPort["timeline"]>[2],
+  ): ReturnType<ProviderSubagentPort["timeline"]> {
     this.fetches.push([parentAgentId, subagentId, options.direction]);
     return {
       epoch: "e",
@@ -50,6 +50,7 @@ class FakePort implements ProviderSubagentPort {
       reset: false,
       staleCursor: false,
       gap: false,
+      hasOlder: false,
       hasNewer: false,
       endCursor: { epoch: "e", seq: 1 },
       window: { minSeq: 1, maxSeq: 1, nextSeq: 2 },
@@ -124,4 +125,64 @@ it("serves a read-only child timeline with live rows to the timeline store", asy
   });
   release();
   expect(seen).toEqual([]);
+});
+
+it("pages a child's older rows in, each tool call once", async () => {
+  const port = new FakePort();
+  const text = (seq: number) => ({
+    seq,
+    timestamp: "t",
+    item: { type: "assistant_message" as const, text: `${seq} ` },
+  });
+  const slow = {
+    seq: 5,
+    seqStart: 1,
+    seqEnd: 5,
+    sourceSeqRanges: [
+      { startSeq: 1, endSeq: 1 },
+      { startSeq: 5, endSeq: 5 },
+    ],
+    timestamp: "t",
+    item: {
+      type: "tool_call" as const,
+      callId: "slow",
+      name: "shell",
+      status: "completed" as const,
+      error: null,
+      detail: { type: "shell" as const, command: "sleep" },
+    },
+  };
+  const cursors: unknown[] = [];
+  const single = port.timeline.bind(port);
+  port.timeline = async (parent, child, options) => {
+    const page = {
+      ...(await single(parent, child, options)),
+      endCursor: { epoch: "e", seq: 5 },
+      window: { minSeq: 1, maxSeq: 5, nextSeq: 6 },
+    };
+    if (options.direction === "tail")
+      return {
+        ...page,
+        hasOlder: true,
+        startCursor: { epoch: "e", seq: 3 },
+        rows: [text(3), text(4)],
+      };
+    cursors.push(options);
+    return {
+      ...page,
+      startCursor: { epoch: "e", seq: 1 },
+      rows: [slow, text(2)],
+    };
+  };
+  const store = createProviderSubagentStore(port);
+  const timeline = createTimelineStore(store.timelinePort("parent", "a"));
+  await timeline.open();
+  expect(timeline.getSnapshot().rows.map(({ seq }) => seq)).toEqual([3, 4]);
+  expect(await timeline.older?.()).toBe(false);
+  expect(cursors).toEqual([
+    { direction: "before", limit: 200, cursor: { epoch: "e", seq: 3 } },
+  ]);
+  expect(timeline.getSnapshot().rows.map(({ seq }) => seq)).toEqual([
+    5, 2, 3, 4,
+  ]);
 });

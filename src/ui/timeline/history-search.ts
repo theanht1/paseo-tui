@@ -36,15 +36,14 @@ export function combineMatches(input: {
   const older: SearchTarget[] = [];
   const newer: SearchTarget[] = [];
   if (history.kind === "done" && history.epoch === input.epoch) {
-    const first = rows[0]?.seq ?? Infinity;
-    const last = rows.at(-1)?.seq ?? -Infinity;
+    const first = rows[0]?.start ?? rows[0]?.seq ?? Infinity;
+    // A tool call placed where it began can have been updated after the last row.
+    const last = rows.reduce((max, { seq }) => Math.max(max, seq), -Infinity);
     for (const seq of history.seqs) {
-      if (seq < first) older.push({ kind: "unloaded", seq });
+      const key = input.owners.get(seq);
+      if (key) keys.add(key);
+      else if (seq < first) older.push({ kind: "unloaded", seq });
       else if (seq > last) newer.push({ kind: "unloaded", seq });
-      else {
-        const key = input.owners.get(seq);
-        if (key) keys.add(key);
-      }
     }
   }
   const loaded: SearchTarget[] = input.blocks

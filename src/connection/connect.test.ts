@@ -41,10 +41,10 @@ describe("hostClientConfig", () => {
       password: "secret",
     });
   });
-  it("asks for history pages that are not bounded", () => {
-    expect(hostClientConfig(plan).capabilities).toEqual({
-      bounded_timeline_pages: false,
-    });
+  it("keeps the client's bounded history pages", () => {
+    expect(hostClientConfig(plan)).not.toHaveProperty(
+      "capabilities.bounded_timeline_pages",
+    );
   });
 });
 

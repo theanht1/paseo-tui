@@ -11,15 +11,24 @@ import type {
 } from "../connection/ports.js";
 import { createEmitter } from "./emitter.js";
 import type { AgentHistoryPort, AgentPort, TimelinePage } from "./ports.js";
-import { lastRows } from "./timeline-rows.js";
+import {
+  anchor,
+  holds,
+  lastRows,
+  mergePage,
+  type SeqRange,
+  wholeRow,
+} from "./timeline-rows.js";
 
 export interface TimelineRow {
   seq: number;
   timestamp: string;
   item: AgentTimelineItem;
   turnId?: string | undefined;
-  /** The first sequence of a row joined from several chunks; `seq` is the last. */
+  /** Where a row made of several sequences is placed: its first one. `seq` is the last. */
   start?: number;
+  /** The sequences in the row when they are not simply all from `start` to `seq`. */
+  ranges?: readonly SeqRange[];
 }
 export type TurnState =
   | { kind: "idle" }
@@ -75,13 +84,16 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 function pageRows(page: TimelinePage): TimelineRow[] {
-  const rows = page.entries.map((entry) => ({
-    seq: entry.seqEnd,
-    timestamp: entry.timestamp,
-    item: entry.item,
-    turnId: entry.turnId,
-  }));
-  return rows.sort((a, b) => a.seq - b.seq);
+  return page.entries.map(wholeRow).sort((a, b) => anchor(a) - anchor(b));
+}
+/** Where the page's rows begin: every row placed from there on is in it. */
+function pageStart(page: TimelinePage, rows: readonly TimelineRow[]) {
+  const first = rows[0];
+  const starts = [
+    ...(page.startCursor ? [page.startCursor.seq] : []),
+    ...(first ? [anchor(first)] : []),
+  ];
+  return starts.length ? Math.min(...starts) : null;
 }
 /** The rows held can't be extended by this page: history was reset, or a rewind retired some. */
 function needsTail(page: TimelinePage, epoch: string): boolean {
@@ -91,25 +103,6 @@ function needsTail(page: TimelinePage, epoch: string): boolean {
     page.gap ||
     page.epoch !== epoch ||
     (page.retirements?.length ?? 0) > 0
-  );
-}
-/**
- * The rows without the parts of streamed messages the page returns whole: the daemon
- * folds a message's chunks into one row. (Tool call updates merge by call id when shown.)
- */
-function withoutRefetched(
-  rows: readonly TimelineRow[],
-  page: TimelinePage,
-): readonly TimelineRow[] {
-  const ranges = page.entries
-    .filter(
-      ({ item }) =>
-        item.type === "assistant_message" || item.type === "reasoning",
-    )
-    .flatMap((entry) => entry.sourceSeqRanges);
-  return rows.filter(
-    ({ seq }) =>
-      !ranges.some((range) => seq >= range.startSeq && seq <= range.endSeq),
   );
 }
 
@@ -153,15 +146,25 @@ export function createTimelineStore(
   let opening: Promise<void> | null = null;
   /** Settled once the cached rows, if any, show. */
   let shown: Promise<void> = Promise.resolve();
-  /** Oldest sequence paged in by `reveal`; rows from it on survive the live-row cap. */
-  let floor: number | null = null;
+  /**
+   * Where the loaded history begins: every row placed from here on is held, and older
+   * pages end before it. A page can cut a turn anywhere, so a row placed earlier may
+   * still have been updated since.
+   */
+  let from = 0;
+  /** Older pages were loaded since the last tail fetch, so the live-row cap is off. */
+  let expanded = false;
   /** Older history has all been paged in since the last tail fetch. */
   let complete = false;
   function cap(rows: readonly TimelineRow[]) {
-    const start = floor;
-    return start === null
-      ? lastRows(rows, MAX_LIVE_ROWS)
-      : rows.filter((row) => row.seq >= start);
+    if (expanded) return rows;
+    const kept = lastRows(rows, MAX_LIVE_ROWS);
+    const first = kept[0];
+    if (first && rows[0] && anchor(first) > anchor(rows[0])) {
+      from = anchor(first);
+      complete = false;
+    }
+    return kept;
   }
 
   function isActive() {
@@ -204,13 +207,15 @@ export function createTimelineStore(
     const page = await port.fetchTail(PAGE);
     if (!isActive()) return;
     if (page.error) throw new Error(page.error);
-    floor = null;
+    expanded = false;
     complete = false;
-    const rows = cap(pageRows(page));
     cursor = {
       epoch: page.epoch,
       seq: page.endCursor?.seq ?? page.window.maxSeq,
     };
+    const held = pageRows(page);
+    from = pageStart(page, held) ?? cursor.seq + 1;
+    const rows = cap(held);
     publish({
       ...snapshot,
       ...seedAgent(page),
@@ -221,16 +226,14 @@ export function createTimelineStore(
     });
   }
   function appendPage(page: TimelinePage) {
-    const lastSeq = cursor?.seq ?? 0;
-    const rows = pageRows(page).filter((row) => row.seq > lastSeq);
-    const seq = page.endCursor?.seq ?? lastSeq;
+    const seq = page.endCursor?.seq ?? cursor?.seq ?? 0;
     cursor = { epoch: page.epoch, seq };
     publish({
       ...snapshot,
       ...seedAgent(page),
       status: "ready",
       epoch: page.epoch,
-      rows: cap([...withoutRefetched(snapshot.rows, page), ...rows]),
+      rows: cap(mergePage(snapshot.rows, pageRows(page), from)),
       error: null,
     });
   }
@@ -277,7 +280,10 @@ export function createTimelineStore(
       status: "ready",
       epoch,
       error: null,
-      rows: cap([...snapshot.rows, row]),
+      // A page can be ahead of the live events, already holding what this one adds.
+      rows: holds(snapshot.rows, seq)
+        ? snapshot.rows
+        : cap([...snapshot.rows, row]),
     });
   }
   function removePermission(requestId: string) {
@@ -367,11 +373,14 @@ export function createTimelineStore(
     const cached = await cache?.load();
     if (!cached || !isActive()) return;
     cursor = { epoch: cached.epoch, seq: cached.seq };
+    // Earlier versions kept no starts and ordered rows by their last sequence.
+    const rows = cached.rows.toSorted((a, b) => anchor(a) - anchor(b));
+    from = rows[0] ? anchor(rows[0]) : cached.seq + 1;
     publish({
       ...snapshot,
       status: "updating",
       epoch: cached.epoch,
-      rows: cached.rows,
+      rows,
       error: null,
     });
   }
@@ -525,57 +534,52 @@ export function createTimelineStore(
   async function archive() {
     await action(() => port.archive());
   }
-  /** Pages older rows in until `seq` is loaded; serialized with live updates. */
-  function reveal(history: AgentHistoryPort, seq: number): Promise<void> {
-    const run = queue.then(async () => {
-      while (isActive()) {
-        const first = snapshot.rows[0];
-        const epoch = snapshot.epoch;
-        if (!first || epoch === null || first.seq <= seq) return;
-        const page = await history.fetchBefore(
-          { epoch, seq: first.seq },
-          OLDER_PAGE,
-        );
-        if (!isActive()) return;
-        if (page.error) throw Error(page.error);
-        if (page.epoch !== epoch) throw Error("History changed; search again");
-        const older = pageRows(page).filter((row) => row.seq < first.seq);
-        const oldest = older[0];
-        if (!oldest) throw Error(GONE);
-        floor = oldest.seq;
-        publish({ ...snapshot, rows: [...older, ...snapshot.rows] });
-        if (!page.hasOlder && oldest.seq > seq) throw Error(GONE);
-      }
-    });
-    queue = run.catch(() => {});
-    return run;
-  }
-  /** Pages the next older page in; resolves whether more history remains before it. */
-  function older(history: AgentHistoryPort): Promise<boolean> {
-    const run = queue.then(async () => {
-      const first = snapshot.rows[0];
+  /** Loads the page before `from`, and on until one has rows to show or the start is reached. */
+  async function pageBack(history: AgentHistoryPort) {
+    const held = snapshot.rows.length;
+    while (isActive() && !complete && snapshot.rows.length <= held) {
       const epoch = snapshot.epoch;
-      if (!isActive() || complete || !first || epoch === null) return false;
-      const page = await history.fetchBefore(
-        { epoch, seq: first.seq },
-        OLDER_PAGE,
-      );
-      if (!isActive() || page.epoch !== epoch) return !complete;
+      if (epoch === null) return;
+      const page = await history.fetchBefore({ epoch, seq: from }, OLDER_PAGE);
+      if (!isActive()) return;
       if (page.error) throw Error(page.error);
-      const rows = pageRows(page).filter((row) => row.seq < first.seq);
-      const oldest = rows[0];
-      if (!page.hasOlder || !oldest) complete = true;
-      if (oldest) {
-        floor = oldest.seq;
-        publish({ ...snapshot, rows: [...rows, ...snapshot.rows] });
+      if (page.epoch !== epoch) throw Error("History changed; search again");
+      const rows = pageRows(page);
+      const start = pageStart(page, rows);
+      if (start === null || start >= from) {
+        complete = true;
+        return;
       }
-      return !complete;
-    });
+      from = start;
+      expanded = true;
+      complete = !page.hasOlder;
+      publish({ ...snapshot, rows: mergePage(snapshot.rows, rows, from) });
+    }
+  }
+  /** Runs after every update so far, and holds later ones back until it is done. */
+  function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const run = queue.then(operation);
     queue = run.then(
       () => {},
       () => {},
     );
     return run;
+  }
+  /** Pages older rows in until `seq` is loaded. */
+  function reveal(history: AgentHistoryPort, seq: number): Promise<void> {
+    return enqueue(async () => {
+      while (isActive() && snapshot.epoch !== null && from > seq) {
+        if (complete) throw Error(GONE);
+        await pageBack(history);
+      }
+    });
+  }
+  /** Pages the next older page in; resolves whether more history remains before it. */
+  function older(history: AgentHistoryPort): Promise<boolean> {
+    return enqueue(async () => {
+      await pageBack(history);
+      return isActive() && snapshot.epoch !== null && !complete;
+    });
   }
   /** The user prompt at `prompt.seq`, read straight from the daemon. */
   async function promptItem(prompt: TimelineCursor) {

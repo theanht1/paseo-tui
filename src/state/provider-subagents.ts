@@ -5,24 +5,27 @@ import type {
   ProviderSubagentUpdate,
 } from "../connection/ports.js";
 import { createEmitter } from "./emitter.js";
-import type { AgentPort, TimelinePage } from "./ports.js";
+import type { AgentPort, OlderTimelinePage } from "./ports.js";
 
 type TimelineUpdate = Extract<ProviderSubagentUpdate, { kind: "timeline" }>;
 function key(parentAgentId: string, subagentId: string) {
   return `${parentAgentId}\0${subagentId}`;
 }
-function page(result: ProviderSubagentTimelinePage): TimelinePage {
+function page(result: ProviderSubagentTimelinePage): OlderTimelinePage {
   return {
     epoch: result.epoch,
     error: result.error,
     reset: result.reset,
     staleCursor: result.staleCursor,
     gap: result.gap,
+    hasOlder: result.hasOlder,
     hasNewer: result.hasNewer,
+    startCursor: result.startCursor ?? null,
     endCursor: result.endCursor ?? null,
     window: result.window,
     agent: null,
     entries: result.rows.map((row) => ({
+      seqStart: row.seqStart ?? row.seq,
       seqEnd: row.seqEnd ?? row.seq,
       timestamp: row.timestamp,
       item: row.item,
@@ -90,6 +93,21 @@ export function createProviderSubagentStore(port: ProviderSubagentPort) {
         throw Error(READ_ONLY);
       };
       return {
+        history: {
+          fetchBefore: async (cursor, limit) =>
+            page(
+              await port.timeline(parentAgentId, subagentId, {
+                direction: "before",
+                limit,
+                cursor,
+              }),
+            ),
+          search: null,
+          prompts: null,
+          rewind: null,
+          forkContext: null,
+          setThinking: null,
+        },
         fetchTail: async (limit) =>
           page(
             await port.timeline(parentAgentId, subagentId, {

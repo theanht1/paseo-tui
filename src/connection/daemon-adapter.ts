@@ -612,7 +612,7 @@ interface SubagentDaemon {
     parentAgentId: string,
     subagentId: string,
     options: {
-      direction: "tail" | "after";
+      direction: "tail" | "before" | "after";
       limit: number;
       cursor?: TimelineCursor;
     },

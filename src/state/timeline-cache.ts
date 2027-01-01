@@ -37,11 +37,21 @@ export function timelineCachePath(
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function isRange(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.startSeq === "number" &&
+    typeof value.endSeq === "number"
+  );
+}
 /** Item types are not checked, so ones this version doesn't know still render as such. */
 function isRow(value: unknown): value is TimelineRow {
   return (
     isRecord(value) &&
     typeof value.seq === "number" &&
+    (value.start === undefined || typeof value.start === "number") &&
+    (value.ranges === undefined ||
+      (Array.isArray(value.ranges) && value.ranges.every(isRange))) &&
     typeof value.timestamp === "string" &&
     isRecord(value.item) &&
     typeof value.item.type === "string"

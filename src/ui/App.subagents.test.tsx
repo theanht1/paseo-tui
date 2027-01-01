@@ -48,6 +48,7 @@ describe("subagents", () => {
           reset: false,
           staleCursor: false,
           gap: false,
+          hasOlder: false,
           hasNewer: false,
           endCursor: { epoch: "e", seq: 1 },
           window: { minSeq: 1, maxSeq: 1, nextSeq: 2 },

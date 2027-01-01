@@ -66,6 +66,46 @@ describe("combined matches", () => {
       { kind: "loaded", key: "assistant:14" },
     ]);
   });
+  it("finds loaded matches after a tool call that began first and ended last", () => {
+    const rows: TimelineRow[] = [
+      {
+        seq: 20,
+        start: 9,
+        timestamp: "t",
+        item: {
+          type: "tool_call",
+          callId: "slow",
+          name: "shell",
+          status: "completed",
+          error: null,
+          detail: { type: "shell", command: "sleep" },
+        },
+      },
+      user(10, "find the needle"),
+    ];
+    const owners = new Map<number, string>();
+    const blocks = toBlocks(rows, owners);
+    expect(
+      combineMatches({
+        blocks,
+        owners,
+        rows,
+        epoch: "e",
+        local: [],
+        history: {
+          kind: "done",
+          query: "needle",
+          epoch: "e",
+          seqs: [2, 10, 21],
+          truncated: false,
+        },
+      }),
+    ).toEqual([
+      { kind: "unloaded", seq: 2 },
+      { kind: "loaded", key: "user:10" },
+      { kind: "unloaded", seq: 21 },
+    ]);
+  });
   it("uses only loaded matches until the daemon answers, or when history changed", () => {
     const loaded = [
       { kind: "loaded", key: "user:10" },

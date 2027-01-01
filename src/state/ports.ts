@@ -28,6 +28,7 @@ export type TimelinePage = Pick<
   AgentTimelinePage,
   | "epoch"
   | "error"
+  | "startCursor"
   | "endCursor"
   | "reset"
   | "staleCursor"
@@ -39,7 +40,7 @@ export type TimelinePage = Pick<
   window: Pick<AgentTimelinePage["window"], "maxSeq">;
   entries: readonly Pick<
     AgentTimelinePage["entries"][number],
-    "seqEnd" | "timestamp" | "item" | "turnId" | "sourceSeqRanges"
+    "seqStart" | "seqEnd" | "timestamp" | "item" | "turnId" | "sourceSeqRanges"
   >[];
 };
 export interface AgentsList extends Omit<PaseoAgentListResult, "subscription"> {
