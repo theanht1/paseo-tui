@@ -9,7 +9,11 @@ import {
   settleUntil,
   setup,
 } from "../test/app-harness.js";
-import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
+import {
+  agent,
+  idleSubscription,
+  NO_PROJECT_ACTIONS,
+} from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
 import { createTheme } from "./render/theme.js";
 
@@ -143,6 +147,8 @@ it("switches to a terminal tab, displays its output, and forwards insert input",
       lines: ["ready shell"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   };
   const { app, test } = await setup(agents, 24, false, {}, undefined, {
@@ -685,6 +691,8 @@ it("creates a terminal with keyboard and renames it through its mouse menu", asy
       lines: ["new shell ready"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   };
   const management: NonNullable<AppProps["management"]> = {
@@ -1132,6 +1140,8 @@ it("closes an active terminal when its workspace is archived and opens its neigh
       lines: [],
       totalLines: 0,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   };
   const { app, test, removeWorkspace } = await setup(

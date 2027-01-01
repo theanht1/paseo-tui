@@ -8,7 +8,11 @@ import {
   settleUntil,
   setup,
 } from "../test/app-harness.js";
-import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
+import {
+  agent,
+  idleSubscription,
+  NO_PROJECT_ACTIONS,
+} from "../test/fixtures.js";
 import { promptEditing } from "../test/prompt-editing.js";
 import type { AppProps } from "./App.js";
 import { BINDINGS } from "./input/bindings.js";
@@ -130,6 +134,8 @@ function terminalApi(): NonNullable<AppProps["terminals"]> {
       lines: ["ready"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   };
   return { ref: () => terminal };
@@ -457,6 +463,8 @@ it("opens the changes view in the other pane and returns to the pane it came fro
       lines: [id === "lg" ? "tig main view" : "$"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   });
   const result = await start({ diffTool: "tig status" }, agents, {

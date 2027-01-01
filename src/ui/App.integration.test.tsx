@@ -55,6 +55,7 @@ async function setup() {
           management={session.management}
           refresh={session.refresh}
           timelines={session.timelines}
+          queues={session.queues}
           catalog={session.agentsPort}
           onExit={() => renderer.renderer.destroy()}
         />
@@ -211,6 +212,48 @@ it("renders a streaming response and stops the running turn", async () => {
     })
     .not.toBe("running");
 }, 25000);
+
+it("shows a message queued behind a turn and sends it when the turn ends", async () => {
+  const app = await setup();
+  const handle = await app.create("UI queue", {
+    mockStreamingAssistantResponse: "word ".repeat(200),
+    mockStreamingAssistantIntervalMs: 50,
+  });
+  await app.sendPrompt("go");
+  await expect
+    .poll(async () => (await handle.refresh())?.agent.status, {
+      timeout: 10000,
+      interval: 50,
+    })
+    .toBe("running");
+  await app.waitFor("word word");
+  // Not sendPrompt: queuing a message stays in insert mode.
+  await app.key("i");
+  await app.waitFor("INSERT");
+  await app.type("queued behind go");
+  await app.waitFor("queued behind go");
+  await app.key("\r");
+  await app.waitFor("⧗ 1. queued behind go");
+  await expect
+    .poll(app.frame, { timeout: 20000, interval: 50 })
+    .not.toContain("⧗ 1.");
+  await app.waitFor("queued behind go");
+  await expect
+    .poll(
+      async () => {
+        const page = await handle.timeline.refetch({
+          direction: "tail",
+          limit: 200,
+          projection: "canonical",
+        });
+        return page.entries.flatMap((entry) =>
+          entry.item.type === "user_message" ? [entry.item.text] : [],
+        );
+      },
+      { timeout: 10000, interval: 50 },
+    )
+    .toEqual(["go", "queued behind go"]);
+}, 45000);
 
 it("renders the default mock turn's edit and shell tools", async () => {
   const app = await setup();

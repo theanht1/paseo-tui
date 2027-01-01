@@ -6,6 +6,7 @@ import {
   settleUntil,
   setup,
 } from "../test/app-harness.js";
+import { idleSubscription } from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
 
 const terminals: AppProps["terminals"] = {
@@ -23,6 +24,8 @@ const terminals: AppProps["terminals"] = {
         lines: [`screen of ${id}`],
         totalLines: 1,
       }),
+      rename: async () => {},
+      subscribe: idleSubscription,
       kill: async () => {},
     };
   },

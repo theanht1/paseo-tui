@@ -1,129 +1,621 @@
+import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { expect, it } from "vitest";
-import { settle, setup } from "../test/app-harness.js";
-import { agent } from "../test/fixtures.js";
+import { createAgentQueues } from "../state/agent-queue.js";
+import {
+  FakeHistory,
+  settle,
+  settleUntil,
+  setup,
+} from "../test/app-harness.js";
+import { at } from "../test/at.js";
+import { deferred } from "../test/fake-agent-port.js";
+import { queueItem } from "../test/fake-agent-queue.js";
+import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
+import { promptEditing } from "../test/prompt-editing.js";
+import type { AppProps } from "./App.js";
 
-async function typing(extra: Parameters<typeof setup>[8] = {}) {
+const ESCAPE = "\u001b";
+const EDIT = "\u0012";
+const SEND = "\u0013";
+const REMOVE = "\u000f";
+const PALETTE = "\u000b";
+const EDITOR = "\u0007";
+const PREFIX = "\u0002";
+const GONE = "That message is no longer queued";
+const EMPTY_PROMPT = "Message Alpha agent…";
+
+const running = [
+  agent("alpha", { status: "running", title: "Alpha agent" }),
+  agent("beta", { title: "Beta agent" }),
+];
+
+/** Alpha's turn is running and its prompt has the cursor. */
+async function typing({
+  extra = {},
+  management,
+  terminals,
+}: {
+  extra?: Partial<AppProps>;
+  terminals?: AppProps["terminals"];
+  management?: AppProps["management"];
+} = {}) {
   const result = await setup(
-    [agent("alpha", { status: "running", title: "Alpha agent" })],
+    running,
     30,
     false,
     {},
     undefined,
-    undefined,
-    undefined,
+    terminals,
+    management,
     undefined,
     extra,
   );
-  for (const key of ["\r", "i"]) {
-    result.app.stdin.write(key);
+  const { app, queuePort } = result;
+  async function press(...keys: string[]) {
+    for (const key of keys) {
+      app.stdin.write(key);
+      if (key === ESCAPE)
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      await settle();
+    }
+  }
+  async function paste(text: string) {
+    await result.test.mockInput.pasteBracketedText(text);
     await settle();
   }
+  await press("\r", "i");
   const port = result.ports.get("alpha");
   if (!port) throw Error("alpha timeline was not opened");
-  async function queue(text: string) {
-    result.app.stdin.write(text);
-    await settle();
-    result.app.stdin.write("\r");
+  /** Delivers the host's list of alpha's waiting messages. */
+  async function waiting(items: PaseoAgentQueueItem[], held = false) {
+    queuePort.push("alpha", { held, items });
     await settle();
   }
-  return { ...result, port, queue };
+  /** Makes the host's next answers wait; returns how to let them through. */
+  function hold() {
+    const gate = deferred<void>();
+    queuePort.gate = gate.promise;
+    return async () => {
+      gate.resolve();
+      await settle();
+    };
+  }
+  /** Moves the selection down, from none to the oldest first. */
+  async function selectDown(times: number) {
+    for (let i = 0; i < times; i++)
+      result.test.mockInput.pressArrow("down", { ctrl: true });
+    await settle();
+  }
+  return { ...result, port, press, paste, waiting, hold, selectDown };
 }
 
-it("queues Enter while the agent works and sends it when the turn ends", async () => {
-  const { app, port, queue } = await typing();
-  await queue("next step");
+it("queues Enter on the host while the agent works, and clears the prompt once accepted", async () => {
+  const { app, port, queuePort, press } = await typing();
+  await press("next step", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "next step"]]);
   expect(port.sent).toEqual([]);
-  expect(app.lastFrame()).toContain("⧗ 1. next step");
+  expect(app.lastFrame()).not.toContain("next step");
+  expect(app.lastFrame()).toContain(EMPTY_PROMPT);
   expect(app.lastFrame()).toContain("INSERT");
-  port.endTurn({ type: "turn_completed" });
-  await settle();
-  expect(port.sent).toEqual(["next step"]);
-  expect(app.lastFrame()).not.toContain("⧗ 1.");
 });
 
-it("moves a queued message into the prompt with Ctrl-R, after the draft", async () => {
-  const { app, port, queue } = await typing();
-  await queue("queued one");
-  app.stdin.write("draft");
-  await settle();
-  app.stdin.write("\u0012");
-  await settle();
-  expect(app.lastFrame()).not.toContain("⧗ 1.");
-  expect(app.lastFrame()).toContain("draft");
-  expect(app.lastFrame()).toContain("queued one");
-  app.stdin.write("\r");
-  await settle();
-  expect(app.lastFrame()).toContain("⧗ 1. draft …");
-  expect(port.sent).toEqual([]);
+it("does not queue a blank message", async () => {
+  const { queuePort, press } = await typing();
+  await press(" ", "\r");
+  expect(queuePort.enqueued).toEqual([]);
 });
 
-it("sends the selected queued message now with Ctrl-S and removes one with Ctrl-O", async () => {
-  const { app, port, queue, test } = await typing();
-  await queue("first");
-  await queue("second");
-  await queue("third");
-  test.mockInput.pressArrow("down", { ctrl: true });
-  test.mockInput.pressArrow("down", { ctrl: true });
-  await settle();
-  app.stdin.write("\u0013");
-  await settle();
-  expect(port.steered).toEqual(["second"]);
-  app.stdin.write("\u000f");
-  await settle();
+it("keeps the draft and says why when the host refuses", async () => {
+  const { app, queuePort, press } = await typing();
+  queuePort.error = Error("Queue is full");
+  await press("next step", "\r");
+  expect(app.lastFrame()).toContain("next step");
+  expect(app.lastFrame()).toContain("Not queued: Queue is full");
+  queuePort.error = null;
+  await press("\r");
+  expect(queuePort.enqueued).toHaveLength(2);
+  expect(app.lastFrame()).toContain(EMPTY_PROMPT);
+});
+
+it("keeps what was typed while the host was accepting the message", async () => {
+  const { app, queuePort, press, hold } = await typing();
+  const release = hold();
+  await press("first", "\r", "\r", " more");
+  expect(app.lastFrame()).toContain("first more");
+  await release();
+  expect(app.lastFrame()).toContain("more");
   expect(app.lastFrame()).not.toContain("first");
-  expect(app.lastFrame()).toContain("⧗ 1. third");
-  expect(port.sent).toEqual([]);
+  await press("!", "\r");
+  expect(queuePort.enqueued).toEqual([
+    ["alpha", "first"],
+    ["alpha", "more!"],
+  ]);
 });
 
-it("pauses the queue after a stop and resumes with Enter on an empty prompt", async () => {
-  const { app, port, queue } = await typing();
-  await queue("after the stop");
-  app.stdin.write("\u0018");
-  await settle();
-  port.endTurn();
-  await settle();
-  expect(port.sent).toEqual([]);
+it.each(["你好你好", "ok ✅ done", "你好\n\t✅"])(
+  "types on where the cursor was once the host accepted %j",
+  async (sent) => {
+    const { queuePort, press, paste, hold } = await typing();
+    const release = hold();
+    await paste(sent);
+    await press("\r", ..." abc");
+    await release();
+    await press("X", "Y", "\r");
+    expect(queuePort.enqueued).toEqual([
+      ["alpha", sent],
+      ["alpha", "abcXY"],
+    ]);
+  },
+);
+
+it("takes an accepted message out of the draft after its pane showed another agent", async () => {
+  const { app, press, hold } = await typing();
+  const release = hold();
+  await press("first", "\r", " more", ESCAPE, "g", "t");
+  expect(app.lastFrame()).toContain("hello beta");
+  await release();
+  await press("g", "T");
+  expect(app.lastFrame()).toContain("more");
+  expect(app.lastFrame()).not.toContain("first");
+});
+
+it("queues a message once when its pane is reopened before the host accepts it", async () => {
+  const { app, queuePort, press, hold } = await typing();
+  const release = hold();
+  await press("first", "\r", ESCAPE, "g", "t", "g", "T", "i", "\r");
+  await release();
+  expect(queuePort.enqueued).toEqual([["alpha", "first"]]);
+  expect(app.lastFrame()).toContain(EMPTY_PROMPT);
+  await press("second", "\r");
+  expect(queuePort.enqueued).toHaveLength(2);
+});
+
+it("accepts Enter again after a refusal that its pane did not wait for", async () => {
+  const { queuePort, press, hold } = await typing();
+  const release = hold();
+  await press("first", "\r", ESCAPE, "g", "t");
+  queuePort.error = Error("Queue is full");
+  await release();
+  queuePort.error = null;
+  await press("g", "T", "i", "\r");
+  expect(queuePort.enqueued).toEqual([
+    ["alpha", "first"],
+    ["alpha", "first"],
+  ]);
+});
+
+it("sends to another agent while the host is accepting a message", async () => {
+  const { ports, press, hold } = await typing();
+  hold();
+  await press("first", "\r", ESCAPE, "g", "t", "i", "hi", "\r");
+  expect(ports.get("beta")?.sent).toEqual(["hi"]);
+});
+
+it("empties the draft when the split that sent it closes before the host accepts it", async () => {
+  const { app, test, queuePort, press, hold } = await typing();
+  const release = hold();
+  await press(ESCAPE, PREFIX, "%", "i", "first", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "first"]]);
+  await press(ESCAPE, PREFIX, "x");
+  expect(test.renderer.root.findDescendantById("pane:1")).toBeFalsy();
+  await release();
+  await press("g", "t");
+  expect(app.lastFrame()).toContain("hello beta");
+  await press("g", "T", "i");
+  expect(app.lastFrame()).not.toContain("first");
+  expect(app.lastFrame()).toContain(EMPTY_PROMPT);
+});
+
+it("sends the selected message and those before it with Ctrl-S", async () => {
+  const { queuePort, press, waiting, selectDown } = await typing();
+  await waiting([queueItem("one"), queueItem("two"), queueItem("three")]);
+  await selectDown(2);
+  await press(SEND);
+  expect(queuePort.promoted).toEqual([["alpha", "two", "steer"]]);
+});
+
+it("interrupts from the Command Center", async () => {
+  const { queuePort, press, waiting } = await typing();
+  await waiting([queueItem("one"), queueItem("two")]);
+  await press(PALETTE, "interrupt and send", "\r");
+  expect(queuePort.promoted).toEqual([["alpha", "one", "interrupt"]]);
+});
+
+it("clears only your own messages from the Command Center", async () => {
+  const { app, queuePort, press, waiting } = await typing();
+  const sender = { kind: "agent_message", agentId: "beta" } as const;
+  await waiting([queueItem("one"), queueItem("theirs", { sender })]);
+  await press(PALETTE, "clear message queue", "\r");
+  expect(queuePort.withdrawn).toEqual([["alpha", "one"]]);
+  expect(app.lastFrame()).toContain("⧗ 1. from another agent: theirs");
+});
+
+it("resumes a paused queue with Enter on an empty prompt", async () => {
+  const { app, queuePort, press, waiting, hold } = await typing();
+  await waiting([queueItem("one"), queueItem("two")], true);
   expect(app.lastFrame()).toContain("Queue paused · Enter to resume");
-  app.stdin.write("\r");
-  await settle();
-  expect(port.sent).toEqual(["after the stop"]);
+  const release = hold();
+  await press("\r", "\r");
+  expect(queuePort.promoted).toEqual([["alpha", "two", "steer"]]);
+  queuePort.miss = "already_dispatching";
+  await release();
+  expect(app.lastFrame()).toContain("That message is already being sent");
 });
 
-it("warns before quitting with queued messages, and clears them from the Command Center", async () => {
-  let exits = 0;
-  const { app, queue } = await typing({ onExit: () => exits++ });
-  await queue("unsent");
-  for (const key of ["\u001b", "\u0003"]) {
-    app.stdin.write(key);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    await settle();
+it("does not resume a paused queue while its list is out of date", async () => {
+  const { queuePort, press, waiting } = await typing();
+  const items = [queueItem("one")];
+  await waiting(items, true);
+  queuePort.failReading("alpha", Error("timed out"));
+  await press("\r");
+  expect(queuePort.promoted).toEqual([]);
+  await waiting(items, true);
+  await press("\r");
+  expect(queuePort.promoted).toEqual([["alpha", "one", "steer"]]);
+});
+
+it("does not resume the rest of a paused queue while Ctrl-R is taking a message", async () => {
+  const { queuePort, press, waiting, hold } = await typing();
+  await waiting([queueItem("one"), queueItem("two")], true);
+  const release = hold();
+  await press(EDIT, "\r");
+  await release();
+  expect(queuePort.promoted).toEqual([]);
+  await press("\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "one"]]);
+});
+
+it("moves your message into the prompt with Ctrl-R, after the draft", async () => {
+  const { app, queuePort, press, waiting } = await typing();
+  const sender = { kind: "agent_message", agentId: "beta" } as const;
+  await waiting([queueItem("theirs", { sender }), queueItem("one")]);
+  await press("draft", EDIT);
+  expect(queuePort.withdrawn).toEqual([["alpha", "one"]]);
+  expect(app.lastFrame()).not.toContain("⧗ 2.");
+  await press("\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "draft\none"]]);
+});
+
+it("puts the cursor after wide text moved into the prompt with Ctrl-R", async () => {
+  const { queuePort, press, waiting } = await typing();
+  await waiting([queueItem("你好吗")]);
+  await press(EDIT, "Y", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "你好吗Y"]]);
+});
+
+it("puts the cursor after wide text saved while another agent was on screen", async () => {
+  const { queuePort, press, waiting, hold } = await typing();
+  await waiting([queueItem("你好吗")]);
+  const release = hold();
+  await press(EDIT, ESCAPE, "g", "t");
+  await release();
+  await press("g", "T", "i", "Y", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "你好吗Y"]]);
+});
+
+it("saves the text as a draft when the pane closes before Ctrl-R is answered", async () => {
+  const history = new FakeHistory([
+    { agent: at(running, 0), projectName: "Repo", workspaceName: null },
+  ]);
+  function unexpected(): never {
+    throw Error("Unexpected workspace action");
   }
-  expect(app.lastFrame()).toContain("1 queued message will be lost");
-  for (const key of ["\u000b", "clear message queue"]) {
-    app.stdin.write(key);
-    await settle();
-  }
-  app.stdin.write("\r");
+  const { app, test, queuePort, press, waiting, hold } = await typing({
+    extra: { history },
+    management: {
+      ...NO_PROJECT_ACTIONS,
+      baseBranches: unexpected,
+      createWorkspace: unexpected,
+      createAgent: unexpected,
+      createTerminal: unexpected,
+      openFile: unexpected,
+      renameWorkspace: unexpected,
+      renameTab: unexpected,
+      archiveWorkspace: unexpected,
+      closeTab: async () => {},
+    },
+  });
+  await waiting([queueItem("one")]);
+  const release = hold();
+  await press(EDIT, ESCAPE, "Z", "Q", "y");
+  expect(test.renderer.root.findDescendantById("tab:agent:alpha")).toBeFalsy();
+  await release();
+  await press("H");
+  await settleUntil(app.lastFrame, "Alpha agent");
+  await press("\r");
+  await settleUntil(app.lastFrame, "hello alpha");
+  await press("i", "!", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "one!"]]);
+});
+
+it("shows the text in a prompt that was reopened before Ctrl-R was answered", async () => {
+  const { queuePort, press, waiting, hold } = await typing();
+  await waiting([queueItem("one")]);
+  const release = hold();
+  await press(EDIT, ESCAPE, "g", "t", "g", "T");
+  await release();
+  await press("i", "!", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "one!"]]);
+});
+
+it("keeps the text when Ctrl-R is answered while a prompt is being sent", async () => {
+  const { port, press, waiting, hold } = await typing();
+  port.endTurn();
+  await waiting([queueItem("one")], true);
+  const sending = deferred<void>();
+  port.sendGate = sending.promise;
+  const release = hold();
+  await press("draft", "\r", EDIT);
+  expect(port.sent).toEqual(["draft"]);
+  await release();
+  sending.resolve();
   await settle();
+  await press("i", "\r");
+  expect(port.sent).toEqual(["draft", "one"]);
+});
+
+it("adds the text below the file editor's when Ctrl-R is answered while it is open", async () => {
+  const fake = promptEditing();
+  const result = await typing({
+    management: fake.management,
+    terminals: fake.terminals,
+  });
+  fake.attach(result);
+  const { app, queuePort, press, waiting, hold } = result;
+  await waiting([queueItem("one")]);
+  const release = hold();
+  await press(EDIT, "hi", EDITOR);
+  await settleUntil(app.lastFrame, "editing prompt");
+  await release();
+  fake.host.exited = true;
+  result.exitTerminal("ed");
+  await settleUntil(app.lastFrame, "edited text");
+  await press("\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "edited text\none"]]);
+});
+
+it("keeps the text when Ctrl-R is answered after the tab was left with the file editor open", async () => {
+  const fake = promptEditing();
+  const result = await typing({
+    management: fake.management,
+    terminals: fake.terminals,
+  });
+  fake.attach(result);
+  const { app, queuePort, press, waiting, hold } = result;
+  await waiting([queueItem("one")]);
+  const release = hold();
+  await press(EDIT, "hi", EDITOR);
+  await settleUntil(app.lastFrame, "editing prompt");
+  await press("\u001d", "g", "t");
+  expect(app.lastFrame()).toContain("hello beta");
+  await release();
+  await press("g", "T");
+  await settleUntil(app.lastFrame, "editing prompt");
+  fake.host.exited = true;
+  result.exitTerminal("ed");
+  await settleUntil(app.lastFrame, "edited text");
+  expect(app.lastFrame()).toContain("one");
+  await press(ESCAPE, "g", "t", "g", "T", "i", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "edited text\none"]]);
+});
+
+it("keeps the other pane's text when the pane that opened the file editor is closed", async () => {
+  const fake = promptEditing();
+  const result = await typing({
+    management: fake.management,
+    terminals: fake.terminals,
+  });
+  fake.attach(result);
+  const { app, queuePort, press } = result;
+  await press(ESCAPE, PREFIX, "%", "i", "zzz");
+  await press(ESCAPE, PREFIX, "h", "i", "bbb");
+  await press(ESCAPE, PREFIX, "l", "i", EDITOR);
+  await settleUntil(app.lastFrame, "editing prompt");
+  await press("\u001d", PREFIX, "x");
+  fake.host.exited = true;
+  result.exitTerminal("ed");
+  await settleUntil(app.lastFrame, "edited text");
+  await press("i", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "edited text\nbbb"]]);
+});
+
+it("keeps the text when Ctrl-R is answered after the pane that opened the file editor is closed", async () => {
+  const fake = promptEditing();
+  const result = await typing({
+    management: fake.management,
+    terminals: fake.terminals,
+  });
+  fake.attach(result);
+  const { app, queuePort, press, waiting, hold } = result;
+  await waiting([queueItem("one")]);
+  const release = hold();
+  await press(ESCAPE, PREFIX, "%", "i", "hi", EDIT, EDITOR);
+  await settleUntil(app.lastFrame, "editing prompt");
+  await press("\u001d", PREFIX, "x");
+  await release();
+  fake.host.exited = true;
+  result.exitTerminal("ed");
+  await settleUntil(app.lastFrame, "edited text");
+  await press("i", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "edited text\none"]]);
+});
+
+it("removes another agent's message with Ctrl-O", async () => {
+  const { app, queuePort, press, waiting } = await typing();
+  const sender = { kind: "agent_message", agentId: "beta" } as const;
+  await waiting([queueItem("one", { sender })]);
+  expect(app.lastFrame()).toContain("⧗ 1. from another agent: one");
+  await press(REMOVE);
+  expect(queuePort.withdrawn).toEqual([["alpha", "one"]]);
   expect(app.lastFrame()).not.toContain("⧗ 1.");
-  expect(exits).toBe(0);
+});
+
+it("removes two messages when Ctrl-O is pressed twice before the host answers", async () => {
+  const { app, queuePort, press, waiting, hold } = await typing();
+  await waiting([queueItem("one"), queueItem("two"), queueItem("three")]);
+  const release = hold();
+  app.stdin.write(REMOVE);
+  app.stdin.write(REMOVE);
+  await settle();
+  expect(queuePort.withdrawn).toEqual([
+    ["alpha", "one"],
+    ["alpha", "two"],
+  ]);
+  await release();
+  await press();
+  expect(app.lastFrame()).toContain("⧗ 1. three");
+});
+
+it("removes the selected message, then the oldest, when Ctrl-O is pressed twice", async () => {
+  const { app, queuePort, press, waiting, selectDown } = await typing();
+  await waiting([queueItem("one"), queueItem("two"), queueItem("three")]);
+  await selectDown(2);
+  await press(REMOVE, REMOVE);
+  expect(queuePort.withdrawn).toEqual([
+    ["alpha", "two"],
+    ["alpha", "one"],
+  ]);
+  expect(app.lastFrame()).not.toContain(GONE);
+});
+
+it("keeps a message selected when the host refuses to remove it", async () => {
+  const { queuePort, press, waiting, selectDown } = await typing();
+  await waiting([queueItem("one"), queueItem("two")]);
+  await selectDown(2);
+  queuePort.error = Error("timed out");
+  await press(REMOVE);
+  queuePort.error = null;
+  await press(REMOVE);
+  expect(queuePort.withdrawn).toEqual([
+    ["alpha", "two"],
+    ["alpha", "two"],
+  ]);
+});
+
+it.each([
+  ["Ctrl-S", SEND],
+  ["Enter on a paused queue", "\r"],
+])("forgets the selected message once %s has sent it", async (_, key) => {
+  const { app, queuePort, press, waiting, selectDown } = await typing();
+  await waiting([queueItem("one"), queueItem("two")], true);
+  await selectDown(2);
+  await press(key);
+  expect(queuePort.promoted).toEqual([["alpha", "two", "steer"]]);
+  await waiting([queueItem("three")]);
+  await press(REMOVE);
+  expect(queuePort.withdrawn).toEqual([["alpha", "three"]]);
+  expect(app.lastFrame()).not.toContain(GONE);
+});
+
+it.each([
+  ["Ctrl-S", SEND],
+  ["Ctrl-O", REMOVE],
+  ["Ctrl-R", EDIT],
+])(
+  "does nothing on %s but say so once the selected message is gone",
+  async (_, key) => {
+    const { app, queuePort, press, waiting, selectDown } = await typing();
+    await waiting([queueItem("one"), queueItem("two"), queueItem("three")]);
+    await selectDown(3);
+    await waiting([queueItem("one"), queueItem("two")]);
+    await press(key);
+    expect(app.lastFrame()).toContain(GONE);
+    expect([queuePort.promoted, queuePort.withdrawn]).toEqual([[], []]);
+    await press(key);
+    expect(
+      [...queuePort.promoted, ...queuePort.withdrawn].map(([, id]) => id),
+    ).toEqual(["one"]);
+  },
+);
+
+it("does not turn to the next message when one awaiting its second Ctrl-O is gone", async () => {
+  const { app, queuePort, press, waiting } = await typing();
+  const two = queueItem("two", { text: "two\nlines" });
+  await waiting([queueItem("one", { text: "one\nline" }), two]);
+  await press(REMOVE);
+  await waiting([two]);
+  await press(REMOVE);
+  expect(app.lastFrame()).toContain(GONE);
+  expect(app.lastFrame()).not.toContain("Ctrl-O again removes");
+  await press(REMOVE);
+  expect(app.lastFrame()).toContain("Ctrl-O again removes");
+  expect(queuePort.withdrawn).toEqual([]);
 });
 
 it("asks for a second Ctrl-O before removing a multi-line message", async () => {
-  const { app, queue } = await typing();
-  app.stdin.write("line one");
-  await settle();
-  app.stdin.write("\n");
-  await settle();
-  await queue("line two");
+  const { app, queuePort, press, waiting } = await typing();
+  await waiting([queueItem("one", { text: "line one\nline two" })]);
   expect(app.lastFrame()).toContain("⧗ 1. line one …");
-  app.stdin.write("\u000f");
-  await settle();
+  await press(REMOVE);
+  expect(queuePort.withdrawn).toEqual([]);
   expect(app.lastFrame()).toContain(
     "Ctrl-O again removes this multi-line message",
   );
-  expect(app.lastFrame()).toContain("⧗ 1. line one …");
-  app.stdin.write("\u000f");
-  await settle();
+  await press(REMOVE);
+  expect(queuePort.withdrawn).toEqual([["alpha", "one"]]);
   expect(app.lastFrame()).not.toContain("⧗ 1.");
+});
+
+it("drops the second-press hint once the host has sent the message", async () => {
+  const { app, press, waiting } = await typing();
+  const one = queueItem("one", { text: "line one\nline two" });
+  await waiting([one, queueItem("two")]);
+  await press(REMOVE);
+  await waiting([queueItem("two")]);
+  expect(app.lastFrame()).toContain("⧗ 1. two");
+  expect(app.lastFrame()).not.toContain("Ctrl-O again removes");
+});
+
+it("says a message is already being sent", async () => {
+  const { app, queuePort, press, waiting, selectDown } = await typing();
+  await waiting([
+    queueItem("one", { state: "dispatching", text: "line one\nline two" }),
+    queueItem("two"),
+  ]);
+  await selectDown(1);
+  await press(EDIT);
+  expect(queuePort.withdrawn).toEqual([]);
+  expect(app.lastFrame()).toContain("That message is already being sent");
+  queuePort.miss = "already_dispatching";
+  await press(REMOVE);
+  expect(app.lastFrame()).not.toContain("Ctrl-O again removes");
+  expect(app.lastFrame()).toContain("That message is already being sent");
+  expect(app.lastFrame()).toContain("⧗ 1. line one …");
+});
+
+it("keeps the draft and asks for an update on an older host", async () => {
+  const { app, port, press } = await typing({
+    extra: { queues: createAgentQueues(null) },
+  });
+  await press("next step", "\r");
+  expect(app.lastFrame()).toContain("next step");
+  expect(app.lastFrame()).toContain(
+    "Not queued: Update this agent's host to queue messages",
+  );
+  expect(port.sent).toEqual([]);
+});
+
+it("offers to queue in the empty prompt only on a host that can", async () => {
+  const { app } = await typing();
+  expect(app.lastFrame()).toContain("Enter queues · Ctrl-S send now");
+  const older = await typing({ extra: { queues: createAgentQueues(null) } });
+  expect(older.app.lastFrame()).toContain(`${EMPTY_PROMPT}  (/ commands`);
+});
+
+it("says when the queue could not be read", async () => {
+  const { app, queuePort, waiting } = await typing();
+  queuePort.failReading("alpha", Error("timed out"));
+  await settle();
+  expect(app.lastFrame()).toContain("Queue not up to date · timed out");
+  await waiting([]);
+  expect(app.lastFrame()).not.toContain("Queue not up to date");
+});
+
+it("quits at once with messages queued", async () => {
+  let exits = 0;
+  const { press, waiting } = await typing({ extra: { onExit: () => exits++ } });
+  await press("unsent", "\r");
+  await waiting([queueItem("unsent")]);
+  await press(PALETTE, "quit", "\r");
+  expect(exits).toBe(1);
 });

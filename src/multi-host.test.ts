@@ -11,12 +11,14 @@ import {
   type HostSession,
   windowLabel,
 } from "./multi-host.js";
+import { type AgentQueues, createAgentQueues } from "./state/agent-queue.js";
 import { createEmitter } from "./state/emitter.js";
 import type {
   LabelCatalog,
   LabelCatalogSnapshot,
 } from "./state/label-catalog.js";
 import type { UsageSnapshot, UsageStore } from "./state/usage-store.js";
+import { FakeAgentQueuePort, queueItem } from "./test/fake-agent-queue.js";
 import { agent, NO_PROJECT_ACTIONS, timelineStore } from "./test/fixtures.js";
 import { createManagementController } from "./ui/management-controller.js";
 import type { ExternalStore } from "./ui/use-store.js";
@@ -61,6 +63,7 @@ function host(
     schedules?: SchedulePort;
     usage?: UsageStore;
     labels?: LabelCatalog;
+    queues?: AgentQueues;
   },
 ): LiveHost<{ session: HostSession }> {
   const { calls } = options;
@@ -132,6 +135,7 @@ function host(
       calls.push(`${id}.openTimeline(${opened.id})`);
       return timelineStore();
     },
+    queues: options.queues ?? createAgentQueues(null),
     completions: { commands: unexpected, files: unexpected },
     directories: { list: unexpected },
     fileContent: { read: unexpected },
@@ -211,6 +215,7 @@ function setup(
     localStatus?: ExternalStore<HostConnectionState>;
     error?: string;
     labels?: LabelCatalog;
+    queues?: AgentQueues;
   } = {},
 ) {
   const calls: string[] = [];
@@ -899,4 +904,74 @@ it("reads file bytes from the agent's host rather than the focused host", async 
     }),
   ).toEqual({ bytes, mime: "image/png" });
   expect(calls).toEqual(["build.fileContent(~/shot.png, 512, 0)"]);
+});
+
+it("sends queue requests to the agent's host, following it to a replacement session", async () => {
+  const old = new FakeAgentQueuePort();
+  const { multi, hosts, local, calls } = setup({
+    queues: createAgentQueues(old),
+  });
+  const queue = multi.queues.forAgent("a2");
+  expect(multi.queues.forAgent("a2")).toBe(queue);
+  expect(queue.supported).toBe(true);
+  const stop = queue.subscribe(() => {});
+  old.push("a2", { held: false, items: [queueItem("one")] });
+  expect(queue.getSnapshot().items.map((item) => item.id)).toEqual(["one"]);
+  expect(await queue.enqueue("review")).toEqual({ kind: "done" });
+  expect(old.enqueued).toEqual([["a2", "review"]]);
+
+  const replacement = new FakeAgentQueuePort();
+  hosts.set([
+    local,
+    host("build", {
+      agents: [agent("a2", { workspaceId: "w2" })],
+      directory: { projects: [], workspaces: [], terminals: [] },
+      calls,
+      queues: createAgentQueues(replacement),
+    }),
+  ]);
+  stop();
+  expect(await multi.queues.forAgent("a2").enqueue("again")).toEqual({
+    kind: "done",
+  });
+  expect(replacement.enqueued).toEqual([["a2", "again"]]);
+  expect(old.enqueued).toEqual([["a2", "review"]]);
+});
+it("passes on that an agent's host cannot queue messages", () => {
+  const { multi } = setup({ queues: createAgentQueues(null) });
+  expect(multi.queues.forAgent("a2").supported).toBe(false);
+});
+it("fails every queue request on an offline host without asking it, still showing the queue", async () => {
+  const port = new FakeAgentQueuePort();
+  let status: HostConnectionState = { status: "connected" };
+  const { multi } = setup({
+    queues: createAgentQueues(port),
+    status: { subscribe: () => () => {}, getSnapshot: () => status },
+  });
+  const queue = multi.queues.forAgent("a2");
+  queue.subscribe(() => {});
+  port.push("a2", { held: true, items: [queueItem("one")] });
+  status = { status: "disconnected" };
+  const offline = { kind: "failed", message: "Build is offline" };
+  expect(await queue.enqueue("review")).toEqual(offline);
+  expect(await queue.sendNow("one", "steer")).toEqual(offline);
+  expect(await queue.resume()).toEqual(offline);
+  expect(await queue.remove("one")).toEqual(offline);
+  expect(await queue.take("one")).toEqual(offline);
+  expect(await queue.clear()).toEqual(offline);
+  expect([port.enqueued, port.promoted, port.withdrawn]).toEqual([[], [], []]);
+  expect(queue.getSnapshot()).toMatchObject({
+    paused: true,
+    items: [{ id: "one" }],
+  });
+});
+it("gives an agent no host lists one empty queue that says so", async () => {
+  const { multi } = setup();
+  const queue = multi.queues.forAgent("missing");
+  expect(multi.queues.forAgent("other")).toBe(queue);
+  expect(queue.getSnapshot().items).toEqual([]);
+  expect(await queue.enqueue("review")).toEqual({
+    kind: "failed",
+    message: "That item's host is not connected",
+  });
 });

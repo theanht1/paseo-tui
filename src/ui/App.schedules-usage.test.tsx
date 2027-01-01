@@ -13,6 +13,7 @@ import {
   settleUntil,
   setup,
 } from "../test/app-harness.js";
+import { idleSubscription } from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
 
 const claude: UsageReportEntry = {
@@ -79,6 +80,8 @@ function terminalApi(): NonNullable<AppProps["terminals"]> {
       lines: ["ready"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   };
   return {

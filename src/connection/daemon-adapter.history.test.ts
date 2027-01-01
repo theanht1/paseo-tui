@@ -20,7 +20,7 @@ class FakeDaemon implements HistoryDaemon {
   searchTruncated: boolean | undefined;
   entries: {
     agent: PaseoAgent;
-    project: { projectName: string; workspaceName?: string | null };
+    project: { projectName: string; workspaceName?: string | null } | null;
   }[] = [
     {
       agent: agent("a1"),
@@ -70,6 +70,15 @@ test("requests archived sessions newest first", async () => {
     { agent: agent("a2"), projectName: "app", workspaceName: null },
   ]);
   expect(page.truncated).toBe(false);
+});
+
+test("lists a past session that has no project", async () => {
+  const fake = new FakeDaemon(false);
+  fake.entries = [{ agent: agent("a1"), project: null }];
+  const page = await createHistoryAdapter(fake).list("");
+  expect(page.entries).toEqual([
+    { agent: agent("a1"), projectName: null, workspaceName: null },
+  ]);
 });
 
 test("searches only when the daemon supports it", async () => {

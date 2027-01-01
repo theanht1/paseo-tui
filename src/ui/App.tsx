@@ -6,6 +6,7 @@ import type {
   PaseoTerminal,
 } from "@getpaseo/client";
 import { getAgentWaitingOn } from "@getpaseo/protocol/agent-state-bucket";
+import { measureEditText } from "@opentui/core";
 import {
   useKeyboard,
   useRenderer,
@@ -27,6 +28,7 @@ import type {
   ProviderSubagent,
   TerminalStreamPort,
 } from "../connection/ports.js";
+import { type AgentQueues, submitPrompt } from "../state/agent-queue.js";
 import type { AgentsSnapshot } from "../state/agents-store.js";
 import type {
   AgentBackgroundWorkState,
@@ -37,7 +39,6 @@ import type {
   WorkspaceLabels,
   WorkspaceLabelsSnapshot,
 } from "../state/label-catalog.js";
-import { createMessageQueues } from "../state/message-queue.js";
 import type { AgentsPort } from "../state/ports.js";
 import type { ProviderSubagentStore } from "../state/provider-subagents.js";
 import type { TimelineRegistry } from "../state/timeline-registry.js";
@@ -339,6 +340,8 @@ export interface AppProps {
   refreshProviders?(): Promise<void>;
   thinkingPreference?: ThinkingPreference;
   timelines: TimelineRegistry;
+  /** Each agent's messages waiting on its host. */
+  queues: AgentQueues;
   prefix?: Stroke;
   catalog?: Pick<
     AgentsPort,
@@ -434,6 +437,7 @@ export function App({
   refresh,
   refreshProviders,
   timelines,
+  queues,
   prefix = DEFAULT_PREFIX,
   onExit,
   commands,
@@ -475,7 +479,11 @@ export function App({
   const router = useMemo(() => createKeyRouter(), []);
   const clipboardWriter: ClipboardWriter = clipboard ?? renderer;
   const [notice, setNotice] = useState<{ text: string } | null>(null);
-  const [drafts] = useState(createPromptDrafts);
+  const [drafts] = useState(() =>
+    createPromptDrafts((text) =>
+      measureEditText(text, { widthMethod: renderer.widthMethod }),
+    ),
+  );
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 2500);
@@ -682,8 +690,6 @@ export function App({
   );
   useEffect(() => () => paneTimelines.close(), [paneTimelines]);
   const stores = useStore(paneTimelines);
-  const queues = useMemo(() => createMessageQueues(timelines), [timelines]);
-  useEffect(() => () => queues.close(), [queues]);
   const pending = useMemo(() => createPendingAgents(), []);
   const images = useMemo(
     () => (agentFiles ? createImageCache(agentFiles) : null),
@@ -1935,9 +1941,7 @@ export function App({
     if (entered) returnMode.current = entered;
     switch (action.type) {
       case "exit":
-        // Quitting loses queued messages: ask for the Ctrl-C confirmation instead.
-        if (queues.total()) interrupt();
-        else onExit();
+        onExit();
         break;
       case "workspace.create":
         manager.createWorkspace();
@@ -2762,7 +2766,7 @@ export function App({
       }
     : undefined;
   async function submitReview(agent: PaseoAgent) {
-    const result = await queues.forAgent(agent).submit(REVIEW_PROMPT);
+    const result = await submitPrompt(timelines, queues, agent, REVIEW_PROMPT);
     const name = agentName(agent);
     setNotice({
       text:
@@ -2823,7 +2827,7 @@ export function App({
       focusedAgent,
       focusedStore: timeline,
       queued: focusedAgent
-        ? queues.forAgent(focusedAgent).getSnapshot().items.length
+        ? queues.forAgent(focusedAgent.id).getSnapshot().items.length
         : 0,
       models: catalog?.models,
       prefixLabel: prefixLabel(prefix),
@@ -3039,10 +3043,7 @@ export function App({
         text: error instanceof Error ? error.message : String(error),
       });
     }
-    const text = editedPrompt(edit.original, saved);
-    // The draft outlives the pane, should the agent's tab have been left meanwhile.
-    drafts.record(edit.agentId, { text, cursor: text.length });
-    edit.resolve(text);
+    edit.resolve(editedPrompt(edit.original, saved));
   }
   /** The prompt editor filling an agent's pane; null when the agent has none open. */
   function promptEditorBody(
@@ -3477,7 +3478,12 @@ export function App({
                                 agent.id,
                               )}
                               onUnarchive={() => unarchive(agent)}
-                              queue={queues.forAgent(agent)}
+                              queue={
+                                agent.archivedAt == null
+                                  ? queues.forAgent(agent.id)
+                                  : undefined
+                              }
+                              onNotice={(text) => setNotice({ text })}
                               shortcut={shortcut}
                               stopShortcut={
                                 shortcut({ type: "stop" }) ?? "the stop key"
@@ -3658,7 +3664,6 @@ export function App({
               label={statusLabel({
                 label,
                 quitPending: quitNotice !== null,
-                queued: quitNotice === null ? 0 : queues.total(),
                 notice: notice?.text ?? null,
                 operation:
                   managementState.operation.kind === "idle"

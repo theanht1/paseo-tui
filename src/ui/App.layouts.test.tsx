@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { agents, settle, setup } from "../test/app-harness.js";
+import { idleSubscription } from "../test/fixtures.js";
 import { BINDINGS } from "./input/bindings.js";
 import { applyKeyOverrides } from "./input/key-overrides.js";
 import { loadLayoutMemory } from "./layout/layout-memory.js";
@@ -237,6 +238,8 @@ function shellApi(): NonNullable<Parameters<typeof setup>[5]> {
       lines: ["shell ready"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   };
   return { ref: () => terminal };

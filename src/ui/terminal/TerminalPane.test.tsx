@@ -7,6 +7,7 @@ import { createTestRenderer } from "@opentui/core/testing";
 import { createRoot, flushSync } from "@opentui/react";
 import { expect, it } from "vitest";
 import type { TerminalStreamPort } from "../../connection/ports.js";
+import { idleSubscription } from "../../test/fixtures.js";
 import {
   createSyntaxStyle,
   createTheme,
@@ -45,6 +46,8 @@ it("renders streamed VT colors and cursor positioning and forwards control keys"
     refresh: async () => null,
     write: () => 0,
     sendKeys: () => 0,
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
     capture: async () => ({
       terminalId: "t",
@@ -213,6 +216,8 @@ it("replays a larger saved screen into a smaller pane, keeping the cursor row an
     refresh: async () => null,
     write: () => 0,
     sendKeys: () => 0,
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
     capture: async () => ({
       terminalId: "t",
@@ -300,6 +305,8 @@ it("sends shifted letters as text after the app enables the kitty keyboard proto
     refresh: async () => null,
     write: () => 0,
     sendKeys: () => 0,
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
     capture: async () => ({
       terminalId: "t",
@@ -389,6 +396,8 @@ async function clickMouseApp(
     refresh: async () => null,
     write: () => 0,
     sendKeys: () => 0,
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
     capture: async () => ({
       terminalId: "t",

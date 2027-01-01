@@ -19,6 +19,7 @@ import type {
   TimelineCursor,
   WorkspaceRecovery,
 } from "../connection/ports.js";
+import { createAgentQueues } from "../state/agent-queue.js";
 import { createAgentsStore } from "../state/agents-store.js";
 import type {
   AgentHistoryPort,
@@ -31,6 +32,7 @@ import type {
 import { createTimelineRegistry } from "../state/timeline-registry.js";
 import { createTimelineStore } from "../state/timeline-store.js";
 import { at } from "../test/at.js";
+import { FakeAgentQueuePort } from "../test/fake-agent-queue.js";
 import {
   agent,
   listSnapshot,
@@ -491,8 +493,8 @@ export async function setup(
     error: null,
   };
   const directoryListeners = new Set<() => void>();
-  /** Each observed terminal's exit callback: lets a test end the process (vim `:q`). */
-  const terminalExits = new Map<string, () => void>();
+  /** Exit callbacks of every view of a terminal: lets a test end the process (vim `:q`). */
+  const terminalExits = new Map<string, Set<() => void>>();
   const agentsPort = new FakeAgents(currentAgents);
   const store = createAgentsStore(agentsPort);
   await store.load();
@@ -500,6 +502,7 @@ export async function setup(
     management ??
     (catalog === "agents" ? creatingWorkspaceActions(agentsPort) : undefined);
   const ports = new Map<string, FakeAgent>();
+  const queuePort = new FakeAgentQueuePort();
   const connection = new FakeConnection();
   const status = watchConnection(connection, () => void store.resync());
   const test = await createTestRenderer({
@@ -519,6 +522,7 @@ export async function setup(
     await test.dispose();
     syntaxStyle.destroy();
     timelines.close();
+    queues.close();
     status.close();
     await store.close();
   });
@@ -536,6 +540,7 @@ export async function setup(
     ports.set(value.id, port);
     return createTimelineStore(port);
   });
+  const queues = createAgentQueues(queuePort);
   flushSync(() =>
     root.render(
       <ThemeContext value={{ theme, syntaxStyle }}>
@@ -554,12 +559,15 @@ export async function setup(
           }}
           onExit={() => test.renderer.destroy()}
           timelines={timelines}
+          queues={queues}
           terminals={terminalApi}
           terminalStream={
             terminalApi
               ? {
                   observe(id, receive, _onError, onExit) {
-                    if (onExit) terminalExits.set(id, onExit);
+                    const exits = terminalExits.get(id) ?? new Set();
+                    terminalExits.set(id, exits);
+                    if (onExit) exits.add(onExit);
                     let closed = false;
                     const ready = terminalApi
                       .ref(id)
@@ -649,6 +657,7 @@ export async function setup(
     app,
     ports,
     agentsPort,
+    queuePort,
     connection,
     test,
     cleared,
@@ -658,7 +667,7 @@ export async function setup(
     setTerminals,
     /** Ends the terminal's process, as vim `:q` does; the directory still lists it. */
     exitTerminal(id: string) {
-      terminalExits.get(id)?.();
+      for (const exit of terminalExits.get(id) ?? []) exit();
     },
   };
 }

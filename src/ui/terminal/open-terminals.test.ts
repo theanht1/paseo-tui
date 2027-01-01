@@ -8,7 +8,7 @@ import {
   terminalUse,
 } from "./open-terminals.js";
 
-function use(title: string | null, name = "Terminal 1") {
+function use(title: string | undefined, name = "Terminal 1") {
   return terminalUse({ name, title }, ["nvim", "code -w"]);
 }
 
@@ -36,7 +36,7 @@ test("an editor tab keeps its kind when the title says nothing about it", () => 
 });
 
 test.each([
-  null,
+  undefined,
   "zsh",
   "-zsh",
   "/bin/zsh",

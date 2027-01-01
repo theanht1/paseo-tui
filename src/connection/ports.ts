@@ -3,6 +3,9 @@ import type {
   PaseoAgent,
   PaseoAgentBackgroundWorkItem,
   PaseoAgentHandle,
+  PaseoAgentQueuePromoteResult,
+  PaseoAgentQueueState,
+  PaseoAgentQueueWithdrawResult,
   PaseoProject,
   PaseoProviderSnapshotResult,
   TerminalStreamEvent,
@@ -102,14 +105,14 @@ export interface SchedulePort {
   remove(id: string): Promise<void>;
   create(input: CreateScheduleInput): Promise<ScheduleSummary>;
 }
-/** A workspace terminal plus its daemon-reported title and activity (null while unknown). */
+/** A workspace terminal plus its daemon-reported title and activity (absent / null while unknown). */
 export interface TerminalEntry {
   id: string;
   workspaceId: string;
   cwd: string;
   name: string;
   /** What it runs (`nvim -- plan.md`), the shell's prompt title, or the name a user gave it. */
-  title: string | null;
+  title?: string;
   activity: TerminalActivity | null;
 }
 export interface TerminalListPort {
@@ -214,6 +217,25 @@ export interface BackgroundWorkPort {
   list(agentId: string): Promise<readonly AgentBackgroundWorkItem[]>;
   observe(observer: BackgroundWorkObserver): () => Promise<void>;
   stop(agentId: string, item: AgentBackgroundWorkItem): Promise<void>;
+}
+/** Messages the host holds for an agent until its turn ends (`agentMessageQueue` and `nonAgentMessageQueue`). */
+export interface AgentQueuePort {
+  /** The queue now and after each change, across reconnects. Throws when the host is disconnected. */
+  observe(
+    agentId: string,
+    observer: {
+      update(state: PaseoAgentQueueState): void;
+      error(error: unknown): void;
+    },
+  ): () => void;
+  enqueue(agentId: string, text: string): Promise<void>;
+  withdraw(agentId: string, id: string): Promise<PaseoAgentQueueWithdrawResult>;
+  /** Sends the message, and all before it, now: into the running turn or replacing it. */
+  promote(
+    agentId: string,
+    id: string,
+    behavior: "steer" | "interrupt",
+  ): Promise<PaseoAgentQueuePromoteResult>;
 }
 export interface ProviderSubagentPort {
   list(parentAgentId: string): Promise<ProviderSubagent[]>;

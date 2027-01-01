@@ -8,7 +8,7 @@ A full-screen terminal client for Paseo, built with TypeScript, OpenTUI and Reac
 
 - **Node 26.4 or newer.** OpenTUI needs Node's `--experimental-ffi`, which older versions lack; the installed `paseo-tui` command passes the flag for you. Check with `node --version`.
 - macOS, Linux (glibc or musl) or Windows, on x64 or arm64.
-- A running [Paseo](https://github.com/getpaseo/paseo) daemon, version 0.15.x. The client only reads and steers it; it never starts or stops the daemon.
+- A running [Paseo](https://github.com/getpaseo/paseo) daemon, version 0.23.x. Older daemons may work, but queuing messages needs 0.18.2 or newer. The client only reads and steers it; it never starts or stops the daemon.
 
 ## Install
 
@@ -147,7 +147,7 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | -------------------------- | ------------------------------------------ | -------------------------------------------------- |
 | Normal                     | `\`                                        | Toggle sidebar (in main view: the others list)     |
 | Normal                     | `M`                                        | Toggle main view                                   |
-| Normal                     | `Ctrl-C` twice within 2 s                  | Quit (warns about queued messages)                 |
+| Normal                     | `Ctrl-C` twice within 2 s                  | Quit                                               |
 | Insert, search, palette    | `Ctrl-C`                                   | Leave the input, keeping the draft                 |
 | Normal                     | `?`                                        | Help                                               |
 | Normal                     | `Tab`                                      | Switch sidebar/pane                                |
@@ -205,12 +205,12 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | Pane                       | `Esc`                                      | Focus sidebar                                      |
 | Insert                     | `Esc`                                      | Leave insert mode, keeping the draft               |
 | Insert                     | `Enter`                                    | Send prompt; queue it while the agent works        |
-| Insert, messages queued    | `Ctrl-S`                                   | Send the queued message now (steer)                |
-| Insert, messages queued    | `Ctrl-R`                                   | Move the queued message into the prompt            |
+| Insert, messages queued    | `Ctrl-S`                                   | Send a queued message and those before it (steer)  |
+| Insert, messages queued    | `Ctrl-R`                                   | Move your own queued message into the prompt       |
 | Insert, messages queued    | `Ctrl-O`                                   | Remove the queued message                          |
 | Insert, messages queued    | `Ctrl-Up` / `Ctrl-Down`                    | Select a queued message                            |
-| Command Center             | `Interrupt and send queued message`        | Stop the turn and send the message instead         |
-| Command Center             | `Clear message queue`                      | Drop every queued message                          |
+| Command Center             | `Interrupt and send queued message`        | Same as `Ctrl-S`, but stop the turn first          |
+| Command Center             | `Clear message queue`                      | Drop your own queued messages                      |
 | Insert                     | `Shift-Enter` / `Ctrl-J`                   | Newline                                            |
 | Insert                     | Arrows / `Home` / `End`, paste             | Edit text, preserving multiline paste              |
 | Permission with actions    | `1`–`9`                                    | Choose action                                      |
@@ -228,7 +228,7 @@ Plan approvals show the proposed plan as markdown (`↑`/`↓` scroll it; `y` im
 
 New permissions for the open agent take focus automatically.
 
-While the agent works, `Enter` adds the message to a queue shown above the prompt instead of sending it. When the turn ends, the oldest queued message goes out, one per turn. After a failed or stopped turn the queue pauses ("Queue paused · Enter to resume"); `Enter` on an empty prompt resumes it. The queue lives in the TUI only (the daemon has no queue to list or edit), so quitting asks for a second `Ctrl-C` and says how many queued messages would be lost. `Ctrl-X` shows "Stopping…" at once; if the daemon has taken the stop but the turn has not ended after about five seconds, press `Ctrl-X` again to retry.
+While the agent works, `Enter` adds the message to a queue on the host, shown above the prompt. The draft is cleared once the host accepts it; if the host refuses (the limit is 100 messages), the draft stays and the status line says why. When the turn ends, the host sends all waiting messages together. `Ctrl-S` steers the selected message and every one before it into the running turn; **Interrupt and send queued message** stops the turn first. The queue pauses after you stop a turn, or when the host could not deliver a message ("Queue paused · Enter to resume"); `Enter` on an empty prompt sends everything waiting. A new prompt also resumes the queue, after that prompt's turn. A failed turn alone does not pause it. `Ctrl-R` takes your own message off the host and puts it in the prompt; one with attachments or a provider switch has to be edited in the Paseo app. `Ctrl-O` removes any row (press it twice for a multi-line message). Messages from other agents and pull request updates are listed too, naming their sender. A message the host has started sending is dimmed and can no longer be changed. Queued messages stay on the host, so they still go out after you quit. On a host older than 0.18.2, `Enter` while the agent works keeps the draft and asks you to update the host. `Ctrl-X` shows "Stopping…" at once; if the daemon has taken the stop but the turn has not ended after about five seconds, press `Ctrl-X` again to retry.
 
 `t` (or **Jump to prompt…** in the Command Center) lists every prompt of the session, newest first, from the daemon's prompt index; picking one pages older history in when needed and selects and expands that message. It needs a daemon with `agentTimelinePromptIndex`.
 
@@ -251,7 +251,7 @@ With `"diffTool": "hunk"` in the [config file](#configuration) (or `--diff-tool 
 3. `g s` (or **Send Hunk review to agent** in the Command Center) asks the agent to work through your comments. It makes the changes that are needed and replies to each comment in Hunk.
 4. Answer a reply with `R`, or add comments, and press `g s` again. The agent handles only threads where you wrote last.
 
-The review goes to the main agent in [main view](#main-view), else to the workspace's only agent; with several, you pick one. While the agent's turn runs, the review waits in its message queue.
+The review goes to the main agent in [main view](#main-view), else to the workspace's only agent; with several, you pick one. While the agent's turn runs, the review waits in the agent's queue on the host.
 
 Hunk must be installed on the daemon host, and the agent must be able to reach localhost there. Comments live only while Hunk runs: quitting it deletes them, and a file's comments disappear when it leaves the diff, for example after a commit. To review committed work too, pass the arguments yourself, e.g. `"diffTool": "hunk diff main --watch --agent-notes"`.
 

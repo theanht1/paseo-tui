@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient, parseHostTarget } from "@getpaseo/client/node";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   closeDaemon,
   createAgentFeaturesAdapter,
+  createAgentQueueAdapter,
   createBackgroundWorkAdapter,
   createCompletionAdapter,
   createDaemonAdapter,
@@ -31,6 +33,7 @@ import {
 import { readLocalCredentialForTarget } from "./local-credential.js";
 import type {
   AgentFeaturesPort,
+  AgentQueuePort,
   FileContentPort,
   HistoryPort,
   HostConnectionState,
@@ -60,6 +63,8 @@ export interface Connection {
   fileContent: FileContentPort;
   subagents: ReturnType<typeof createSubagentAdapter>;
   backgroundWork: ReturnType<typeof createBackgroundWorkAdapter>;
+  /** Null when the daemon lacks `agentMessageQueue` or `nonAgentMessageQueue`. */
+  queue: AgentQueuePort | null;
   usage: ReturnType<typeof createUsageAdapter>;
   history: HistoryPort;
   /** Null when the daemon lacks `fsEntryOps`. */
@@ -150,6 +155,29 @@ export function planConnection(
   };
 }
 
+type HostClientConfig = Parameters<typeof createHostClient>[1];
+/** Optional fields are assigned by name so that the compiler notices a renamed one. */
+export function hostClientConfig({
+  connection,
+  password,
+  localCredentialHome,
+}: Omit<ConnectionPlan, "label">): HostClientConfig {
+  const config: HostClientConfig = {
+    clientId: `paseo-tui-${randomUUID()}`,
+    clientType: "cli",
+    appVersion: packageJson.version,
+    // Paging here expects whole turns and tool calls; Paseo plans to drop this mode after 2027-06-27.
+    capabilities: { [CLIENT_CAPS.boundedTimelinePages]: false },
+    reconnect: { enabled: true },
+  };
+  if (password) config.password = password;
+  const credential =
+    localCredentialHome &&
+    readLocalCredentialForTarget(localCredentialHome, connection);
+  if (credential) config.legacyLocalCredential = credential;
+  return config;
+}
+
 /**
  * `name` labels a saved host (`build (tcp://…)`); `password` is its daemon's, ahead of
  * one in the address and then PASEO_PASSWORD.
@@ -159,24 +187,9 @@ export async function connect(
   name: string | null = null,
   savedPassword: string | null = null,
 ): Promise<Connection> {
-  const { connection, label, password, localCredentialHome } = planConnection(
-    target,
-    { name, savedPassword },
-  );
-  const daemon = createHostClient(connection, {
-    clientId: `paseo-tui-${randomUUID()}`,
-    clientType: "cli",
-    appVersion: packageJson.version,
-    ...(password ? { password } : {}),
-    ...(localCredentialHome
-      ? {
-          localCredential: () =>
-            readLocalCredentialForTarget(localCredentialHome, connection) ??
-            undefined,
-        }
-      : {}),
-    reconnect: { enabled: true },
-  });
+  const plan = planConnection(target, { name, savedPassword });
+  const { label } = plan;
+  const daemon = createHostClient(plan.connection, hostClientConfig(plan));
   // Startup must fail promptly; retries belong to an established TUI session.
   const unsubscribe = daemon.subscribeConnectionStatus((state) => {
     if (state.status === "disconnected") daemon.setReconnectEnabled(false);
@@ -207,8 +220,9 @@ export async function connect(
   } finally {
     unsubscribe();
   }
+  const api = createPaseoApi(daemon);
   return {
-    api: createPaseoApi(daemon),
+    api,
     label,
     daemon: createDaemonAdapter(daemon),
     agentFeatures: createAgentFeaturesAdapter(daemon),
@@ -220,6 +234,7 @@ export async function connect(
     fileContent: createFileContentAdapter(daemon),
     subagents: createSubagentAdapter(daemon),
     backgroundWork: createBackgroundWorkAdapter(daemon),
+    queue: createAgentQueueAdapter(daemon, api.agents),
     usage: createUsageAdapter(daemon),
     history: createHistoryAdapter(daemon),
     files: createHostFilesAdapter(daemon),

@@ -201,7 +201,6 @@ test("terminal listings keep title and activity and drop unowned terminals", asy
         name: "Plain",
         cwd: "/repo",
         workspaceId: "w1",
-        title: null,
         activity: null,
       },
     ],

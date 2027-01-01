@@ -6,7 +6,7 @@ import {
 } from "../render/theme.js";
 import type { QueueRow } from "./queue-view.js";
 
-/** Messages waiting for the running turn to end, above the prompt. */
+/** Messages waiting on the host for the running turn to end, above the prompt. */
 export function QueuedMessages({
   rows,
   more,
@@ -27,7 +27,13 @@ export function QueuedMessages({
           height={1}
           wrapMode="none"
           truncate
-          fg={foregroundProp(row.selected ? theme.accent : theme.muted)}
+          fg={foregroundProp(
+            row.sending
+              ? theme.faint
+              : row.selected
+                ? theme.accent
+                : theme.muted,
+          )}
           bg={row.selected ? backgroundProp(theme.selectionBg) : undefined}
         >
           {row.label}

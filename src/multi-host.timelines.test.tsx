@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type { HostConnectionState } from "./connection/ports.js";
 import type { LiveHost } from "./hosts.js";
 import { createMultiHost, type HostSession } from "./multi-host.js";
+import { createAgentQueues } from "./state/agent-queue.js";
 import type { AgentsSnapshot } from "./state/agents-store.js";
 import { createEmitter } from "./state/emitter.js";
 import { createTimelineStore } from "./state/timeline-store.js";
@@ -105,6 +106,7 @@ function connectionTo(name: string, agents: PaseoAgent[]) {
           { type: "user_message", text: `served by ${name}` },
         ]),
       ),
+    queues: createAgentQueues(null),
     completions: { commands: unexpected, files: unexpected },
     directories: { list: unexpected },
     fileContent: { read: unexpected },

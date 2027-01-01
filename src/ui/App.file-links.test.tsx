@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { agents, settle, setup } from "../test/app-harness.js";
-import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
+import {
+  agent,
+  idleSubscription,
+  NO_PROJECT_ACTIONS,
+} from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
 
 describe("file links", () => {
@@ -33,6 +37,8 @@ describe("file links", () => {
         lines: [id === "vim" ? "~ vim buffer" : "$"],
         totalLines: 1,
       }),
+      rename: async () => {},
+      subscribe: idleSubscription,
       kill: async () => {},
     });
     const listed: string[] = [];

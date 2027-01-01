@@ -6,7 +6,11 @@ import {
   settleUntil,
   setup,
 } from "../test/app-harness.js";
-import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
+import {
+  agent,
+  idleSubscription,
+  NO_PROJECT_ACTIONS,
+} from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
 
 it("opens the diff tool in a workspace tab with gd, refocuses it, and returns when it exits", async () => {
@@ -51,6 +55,8 @@ it("opens the diff tool in a workspace tab with gd, refocuses it, and returns wh
       lines: [id === "lg" ? "tig main view" : "$"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   });
   const result = await setup(
@@ -126,6 +132,8 @@ it("closes the tab as soon as the tool's process exits, before the directory cat
       lines: [id === "lg" ? "tig main view" : "$"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   });
   const result = await setup(
@@ -210,6 +218,8 @@ async function terminalSetup(kitty = false) {
       lines: [id === "lg" ? "tig main view" : `${id} prompt`],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {},
   });
   const created = { ...shellTerminal, id: "fresh", name: "Fresh" };

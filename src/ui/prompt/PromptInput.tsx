@@ -1,7 +1,17 @@
 import type { TextareaRenderable } from "@opentui/core";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Ref,
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CompletionPort } from "../../connection/ports.js";
-import type { MessageQueue } from "../../state/message-queue.js";
+import type { AgentQueue } from "../../state/agent-queue.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
 import { useKeyOwner } from "../input/key-router.js";
 import {
@@ -15,7 +25,11 @@ import {
   CLOSED_COMPLETIONS,
   createCompletionStore,
 } from "./prompt-completion.js";
-import type { PromptDrafts } from "./prompt-drafts.js";
+import {
+  type DraftChange,
+  type PromptDrafts,
+  withEdited,
+} from "./prompt-drafts.js";
 import {
   type RecallState,
   recall,
@@ -26,7 +40,12 @@ import {
 const VISIBLE_ITEMS = 8;
 const MAX_INPUT_ROWS = 6;
 
+export interface PromptControls {
+  /** Changes the text, or the agent's draft should the prompt have just left. */
+  change(edit: DraftChange): void;
+}
 interface PromptInputProps {
+  controls?: Ref<PromptControls>;
   store: TimelineStore;
   focused: boolean;
   name: string;
@@ -37,12 +56,17 @@ interface PromptInputProps {
   editPrompt?(text: string): Promise<string>;
   editRequest?: number;
   /** Takes what is sent while a turn runs; without it, Enter always sends. */
-  queue?: MessageQueue | undefined;
+  queue?: AgentQueue | undefined;
   /** The send-now key's label, for the placeholder while a turn runs. */
   queueKey?: string | null;
+  /** Says in the status bar why the queue refused a request. */
+  onNotice(text: string): void;
+  /** Enter sent every message of the paused queue. */
+  onResumed(): void;
   onClose(): void;
 }
 export function PromptInput({
+  controls,
   store,
   focused,
   name,
@@ -54,11 +78,12 @@ export function PromptInput({
   editRequest = 0,
   queue,
   queueKey = null,
+  onNotice,
+  onResumed,
   onClose,
 }: PromptInputProps) {
   const editor = useRef<TextareaRenderable>(null);
   const [restored] = useState(() => drafts.get(agentId));
-  const inFlight = useRef(false);
   const recalled = useRef<RecallState>(START);
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -98,10 +123,6 @@ export function PromptInput({
     if (restored && editor.current)
       editor.current.cursorOffset = restored.cursor;
   }, [restored]);
-  function forgetInput() {
-    editor.current?.clear();
-    drafts.record(agentId, { text: "", cursor: 0 });
-  }
   function replace(text: string, cursor: number) {
     const current = editor.current;
     if (!current) return;
@@ -109,18 +130,51 @@ export function PromptInput({
     current.cursorOffset = cursor;
     sync();
   }
+  /** Changes that wait for the file editor, whose text replaces the prompt. */
+  const held = useRef<DraftChange[] | null>(null);
+  /** Changes the text here, or wherever the agent's prompt is once this one is gone. */
+  function change(edit: DraftChange) {
+    if (held.current) {
+      held.current.push(edit);
+      return;
+    }
+    const current = editor.current;
+    if (!current) {
+      drafts.change(agentId, edit);
+      return;
+    }
+    const draft = { text: current.plainText, cursor: current.cursorOffset };
+    const next = edit(draft, (text) => current.editBuffer.measureText(text));
+    if (next !== draft) replace(next.text, next.cursor);
+  }
+  const changeRef = useRef(change);
+  changeRef.current = change;
+  const apply = useCallback((edit: DraftChange) => changeRef.current(edit), []);
+  useLayoutEffect(
+    () => drafts.attach(agentId, apply),
+    [drafts, agentId, apply],
+  );
+  useImperativeHandle(controls, () => ({ change }));
   function accept(index?: number) {
     const result = completion?.accept(index);
     if (result) replace(result.text, result.cursor);
   }
   async function openEditor() {
     const current = editor.current;
-    if (!current || !editPrompt || inFlight.current) return;
+    // The editor must not open on text that is being sent.
+    if (!current || !editPrompt || drafts.pending(agentId, "submit")) return;
     setEditing(true);
+    const original = current.plainText;
+    const waiting: DraftChange[] = [];
+    held.current = waiting;
     try {
-      const text = await editPrompt(current.plainText);
-      replace(text, text.length);
+      const text = await editPrompt(original);
+      waiting.unshift((draft, measure) =>
+        withEdited(draft, original, text, measure),
+      );
     } finally {
+      held.current = null;
+      for (const edit of waiting) change(edit);
       setEditing(false);
     }
   }
@@ -191,26 +245,34 @@ export function PromptInput({
   const busy = turn === "running" || turn === "stopping";
   async function send() {
     const text = editor.current?.plainText ?? "";
-    if (inFlight.current) return;
-    const waiting = queue?.getSnapshot();
+    if (drafts.pending(agentId)) return;
     if (!text.trim()) {
-      if (waiting?.paused && waiting.items.length) void queue?.resume();
+      const waiting = queue?.getSnapshot();
+      if (!queue || !waiting?.paused || waiting.error || !waiting.items.length)
+        return;
+      const result = await drafts.track(agentId, "submit", queue.resume);
+      if (result.kind === "failed") onNotice(result.message);
+      else onResumed();
       return;
     }
     const kind = store.getSnapshot().turn.kind;
     if (queue && (kind === "running" || kind === "stopping")) {
-      // The turn is busy: hold the message, and stay in the prompt for the next one.
-      queue.enqueue(text);
-      forgetInput();
+      // Typing goes on while the host accepts the message; only Enter waits.
+      const result = await drafts.track(agentId, "submit", () =>
+        queue.enqueue(text),
+      );
+      if (result.kind === "failed") onNotice(`Not queued: ${result.message}`);
+      else drafts.accepted(agentId, text, apply);
       return;
     }
-    inFlight.current = true;
     setSending(true);
-    await store.send(text);
-    inFlight.current = false;
-    setSending(false);
+    try {
+      await drafts.track(agentId, "submit", () => store.send(text));
+    } finally {
+      setSending(false);
+    }
     if (!store.getSnapshot().lastActionError) {
-      forgetInput();
+      drafts.accepted(agentId, text, apply);
       onClose();
     }
   }
@@ -308,7 +370,7 @@ export function PromptInput({
         focused={focused && !sending && !editing}
         onSizeChange={measure}
         placeholder={
-          focused && busy && queue
+          focused && busy && queue?.supported
             ? `Message ${name}…  (Enter queues${queueKey ? ` · ${queueKey} send now` : ""})`
             : focused
               ? `Message ${name}…  (/ commands · @ files · Ctrl-G editor)`

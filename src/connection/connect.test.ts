@@ -1,5 +1,52 @@
-import { describe, expect, it } from "vitest";
-import { planConnection } from "./connect.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { hostClientConfig, planConnection } from "./connect.js";
+
+describe("hostClientConfig", () => {
+  const token = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const plan = {
+    connection: "127.0.0.1:6767",
+    password: null,
+    localCredentialHome: null,
+  };
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "paseo-tui-connect-"));
+    await writeFile(
+      join(home, "paseo.pid"),
+      JSON.stringify({ listen: "127.0.0.1:6767" }),
+    );
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("signs in with the local credential of the daemon's home", async () => {
+    await writeFile(join(home, "local-credential"), token);
+    expect(
+      hostClientConfig({ ...plan, localCredentialHome: home }),
+    ).toMatchObject({ legacyLocalCredential: token });
+  });
+  it("has no credential without a home, or a file in it", () => {
+    for (const localCredentialHome of [null, home]) {
+      const config = hostClientConfig({ ...plan, localCredentialHome });
+      expect(config).not.toHaveProperty("legacyLocalCredential");
+      expect(config).not.toHaveProperty("password");
+    }
+  });
+  it("passes the password on", () => {
+    expect(hostClientConfig({ ...plan, password: "secret" })).toMatchObject({
+      password: "secret",
+    });
+  });
+  it("asks for history pages that are not bounded", () => {
+    expect(hostClientConfig(plan).capabilities).toEqual({
+      bounded_timeline_pages: false,
+    });
+  });
+});
 
 describe("planConnection", () => {
   it("uses ownerEndpoint without password or local-credential and labels with listen", () => {

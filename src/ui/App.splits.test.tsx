@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 import { agents, settle, settleUntil, setup } from "../test/app-harness.js";
-import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
+import {
+  agent,
+  idleSubscription,
+  NO_PROJECT_ACTIONS,
+} from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
 import { loadLayoutMemory } from "./layout/layout-memory.js";
 
@@ -104,6 +108,8 @@ async function splitSetup(extra: Partial<AppProps> = {}) {
       ],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {
       killed.push(id);
     },

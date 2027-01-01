@@ -14,7 +14,13 @@ import {
   useState,
 } from "react";
 import type { CompletionPort } from "../../connection/ports.js";
-import type { MessageQueue } from "../../state/message-queue.js";
+import {
+  type AgentQueue,
+  type AgentQueueSnapshot,
+  NO_LONGER_QUEUED,
+  type QueueResult,
+  type TakeResult,
+} from "../../state/agent-queue.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
 import { BackgroundWorkPill } from "../background-work/BackgroundWorkPill.js";
 import type { BackgroundWorkPillView } from "../background-work/background-work.js";
@@ -29,13 +35,21 @@ import {
   watchPermissions,
 } from "../permission/permission-focus.js";
 import { permissionHeight as measurePermissionHeight } from "../permission/permission-layout.js";
-import { PromptInput } from "../prompt/PromptInput.js";
-import type { PromptDrafts } from "../prompt/prompt-drafts.js";
+import { type PromptControls, PromptInput } from "../prompt/PromptInput.js";
+import {
+  type DraftChange,
+  type PromptDrafts,
+  withAppended,
+} from "../prompt/prompt-drafts.js";
 import { QuestionPrompt } from "../prompt/QuestionPrompt.js";
 import { QueuedMessages } from "../prompt/QueuedMessages.js";
 import { questionForm } from "../prompt/question-form.js";
 import {
+  isListed,
+  listedSelection,
   moveSelection,
+  NO_SELECTION,
+  type QueueSelection,
   queueHint,
   queueRows,
   targetItem,
@@ -93,6 +107,7 @@ export function AgentPane({
   unarchive = IDLE,
   archivedWorkspace,
   onUnarchive = () => {},
+  onNotice,
   stopShortcut = "Ctrl-X",
   queue,
   shortcut = NO_SHORTCUT,
@@ -130,10 +145,12 @@ export function AgentPane({
   /** Set while the archived agent's workspace is archived too. */
   archivedWorkspace?: ArchivedWorkspace | undefined;
   onUnarchive?(): void;
+  /** Says in the status bar why a queue request failed. */
+  onNotice(text: string): void;
   /** The stop key's label, for the retry hint. */
   stopShortcut?: string;
-  /** Messages typed while the turn runs; absent for view-only panes. */
-  queue?: MessageQueue;
+  /** The agent's messages waiting on its host; absent for view-only panes. */
+  queue?: AgentQueue | undefined;
   /** Labels a key binding from the effective table, for the queue's hints. */
   shortcut?(action: Action): string | null;
   /** Additional working state (e.g., running subagent or background task). */
@@ -155,65 +172,102 @@ export function AgentPane({
     [images, agent.id, agent.cwd],
   );
   const queued = useStore(queue ?? NO_QUEUE);
-  const [selectedId, selectQueued] = useState<string | null>(null);
-  /** A multi-line message the remove key was pressed on once. */
-  const [confirming, confirmQueued] = useState<string | null>(null);
+  const [selection, setSelection] = useState(NO_SELECTION);
   /** Read by keys arriving before React renders the last change. */
-  const queueState = useRef({ selectedId, confirming });
-  function setSelectedId(id: string | null) {
-    queueState.current = { ...queueState.current, selectedId: id };
-    selectQueued(id);
+  const latestSelection = useRef(selection);
+  function select(patch: Partial<QueueSelection>) {
+    latestSelection.current = { ...latestSelection.current, ...patch };
+    setSelection(latestSelection.current);
   }
-  function setConfirming(id: string | null) {
-    queueState.current = { ...queueState.current, confirming: id };
-    confirmQueued(id);
-  }
-  function promptBox() {
-    return box.current ? textarea(box.current) : undefined;
-  }
-  /** Adds text below any draft, leaving the cursor at its end. */
+  const prompt = useRef<PromptControls>(null);
+  /** Adds text below any draft; the prompt may have left the screen by then. */
   function restoreDraft(text: string) {
-    const input = promptBox();
-    if (!input) return;
-    const draft = input.plainText;
-    const next = draft.trim() ? `${draft}\n${text}` : text;
-    input.replaceText(next);
-    input.cursorOffset = next.length;
+    const append: DraftChange = (draft, measure) =>
+      withAppended(draft, text, measure);
+    if (prompt.current) prompt.current.change(append);
+    else drafts.change(agent.id, append);
+  }
+  /** Waits for a request, which may take the selected row off the list; a refusal selects it again. */
+  async function report<R extends QueueResult | TakeResult>(
+    queue: AgentQueue,
+    request: Promise<R>,
+  ): Promise<R> {
+    const { selectedId } = latestSelection.current;
+    const taken =
+      selectedId !== null && !isListed(queue.getSnapshot().items, selectedId);
+    if (taken) select({ selectedId: null });
+    const result = await request;
+    if (result.kind !== "failed") return result;
+    onNotice(result.message);
+    if (
+      taken &&
+      latestSelection.current.selectedId === null &&
+      isListed(queue.getSnapshot().items, selectedId)
+    )
+      select({ selectedId });
+    return result;
+  }
+  async function sendQueued(
+    queue: AgentQueue,
+    id: string,
+    behavior: "steer" | "interrupt",
+  ) {
+    const result = await report(queue, queue.sendNow(id, behavior));
+    if (result.kind === "done" && latestSelection.current.selectedId === id)
+      select({ selectedId: null });
+  }
+  async function editQueued(queue: AgentQueue, id: string) {
+    await drafts.track(agent.id, "take", async () => {
+      const result = await report(queue, queue.take(id));
+      if (result.kind === "taken") restoreDraft(result.text);
+    });
   }
   function queueAction(action: Action) {
     if (!queue) return;
     const { items } = queue.getSnapshot();
-    const { selectedId, confirming } = queueState.current;
-    const target = targetItem(items, selectedId);
-    if (action.type !== "queue.remove") setConfirming(null);
+    if (action.type === "queue.select") {
+      const { selectedId } = latestSelection.current;
+      select({
+        selectedId: moveSelection(items, selectedId, action.delta),
+        confirming: null,
+      });
+      return;
+    }
+    if (action.type === "queue.clear") {
+      select({ confirming: null });
+      void report(queue, queue.clear());
+      return;
+    }
+    const listed = listedSelection(items, latestSelection.current);
+    if (listed !== latestSelection.current) {
+      select(listed);
+      onNotice(NO_LONGER_QUEUED);
+      return;
+    }
+    const { selectedId, confirming } = listed;
+    const target = targetItem(items, selectedId, action.type === "queue.edit");
+    select({ confirming: null });
+    if (!target) return;
     switch (action.type) {
-      case "queue.select":
-        setSelectedId(moveSelection(items, selectedId, action.delta));
-        return;
-      case "queue.clear":
-        queue.clear();
-        return;
       case "queue.send":
+        void sendQueued(queue, target.id, "steer");
+        return;
       case "queue.interrupt":
-        if (target)
-          void queue.sendNow(
-            target.id,
-            action.type === "queue.send" ? "steer" : "interrupt",
-          );
+        void sendQueued(queue, target.id, "interrupt");
         return;
-      case "queue.edit": {
-        const text = target && promptBox() ? queue.take(target.id) : null;
-        if (text !== null) restoreDraft(text);
+      case "queue.edit":
+        void editQueued(queue, target.id);
         return;
-      }
       case "queue.remove":
-        if (!target) return;
-        if (target.text.includes("\n") && confirming !== target.id) {
-          setConfirming(target.id);
+        if (
+          target.state === "queued" &&
+          target.text.includes("\n") &&
+          confirming !== target.id
+        ) {
+          select({ confirming: target.id });
           return;
         }
-        setConfirming(null);
-        queue.remove(target.id);
+        void report(queue, queue.remove(target.id));
         return;
     }
   }
@@ -314,10 +368,15 @@ export function AgentPane({
           ) : null}
         </box>
       ) : null}
-      {!archived && queued.items.length ? (
+      {queued.items.length || queued.error ? (
         <QueuedMessages
-          {...queueRows(queued.items, selectedId)}
-          hint={queueHint(queued.paused, confirming, shortcut)}
+          {...queueRows(queued.items, selection.selectedId)}
+          hint={queueHint(
+            queued,
+            // The host may have sent it since.
+            listedSelection(queued.items, selection).confirming,
+            shortcut,
+          )}
         />
       ) : null}
       {archived ? (
@@ -328,6 +387,7 @@ export function AgentPane({
         />
       ) : (
         <PromptInput
+          controls={prompt}
           store={store}
           focused={
             focused &&
@@ -344,6 +404,8 @@ export function AgentPane({
           editRequest={editRequest}
           queue={queue}
           queueKey={shortcut({ type: "queue.send" })}
+          onNotice={onNotice}
+          onResumed={() => select(NO_SELECTION)}
           onClose={() => {
             setMode({ kind: "normal", pending: "" });
             setFocus((current) =>
@@ -363,7 +425,11 @@ const NO_QUEUE = {
   subscribe: () => () => {},
   getSnapshot: () => EMPTY_QUEUE,
 };
-const EMPTY_QUEUE = { items: [], paused: false };
+const EMPTY_QUEUE: AgentQueueSnapshot = {
+  items: [],
+  paused: false,
+  error: null,
+};
 function NO_SHORTCUT() {
   return null;
 }

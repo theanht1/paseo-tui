@@ -1,6 +1,6 @@
 import type { AppProps } from "../ui/App.js";
 import type { setup } from "./app-harness.js";
-import { agent, NO_PROJECT_ACTIONS } from "./fixtures.js";
+import { agent, idleSubscription, NO_PROJECT_ACTIONS } from "./fixtures.js";
 
 /**
  * A workspace host that runs a prompt editor terminal (`ed`, showing "editing prompt")
@@ -65,6 +65,8 @@ export function promptEditing(options: { files?: boolean } = {}) {
       lines: [id === "ed" ? "editing prompt" : "$"],
       totalLines: 1,
     }),
+    rename: async () => {},
+    subscribe: idleSubscription,
     kill: async () => {
       killed.push(id);
     },

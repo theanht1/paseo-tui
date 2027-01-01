@@ -175,6 +175,7 @@ test("streams terminal replay, forwards resize and releases the observation", as
       receive = handler;
       return {
         subscriptionId: "s",
+        closed: new Promise<void>(() => {}),
         ready: Promise.resolve({
           terminalId: "t",
           subscriptionId: "s",
@@ -230,6 +231,7 @@ test("reports a terminal's process exit at once, and an exit error as an error",
     observeTerminal() {
       return {
         subscriptionId: "s",
+        closed: new Promise<void>(() => {}),
         ready: Promise.resolve({
           terminalId: "t",
           subscriptionId: "s",

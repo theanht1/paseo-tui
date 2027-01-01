@@ -1,4 +1,5 @@
-import type { QueuedMessage } from "../../state/message-queue.js";
+import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import type { AgentQueueSnapshot } from "../../state/agent-queue.js";
 import type { Action } from "../input/keymap.js";
 
 const VISIBLE = 3;
@@ -6,27 +7,54 @@ export interface QueueRow {
   id: string;
   label: string;
   selected: boolean;
+  /** The host has started sending it, so it can no longer be changed. */
+  sending: boolean;
+}
+const EVENTS: Partial<Record<string, string>> = {
+  finished: "finished",
+  errored: "failed",
+  "permission-required": "needs permission",
+  closed: "closed",
+};
+function agentTitle(title: string | undefined) {
+  return title ? `"${title}"` : "another agent";
+}
+/** What the message says, naming its sender unless that is the user. */
+function describe({ sender, text, attachments }: PaseoAgentQueueItem): string {
+  const content =
+    !text.trim() && attachments?.length ? "(attachments only)" : text;
+  switch (sender.kind) {
+    case "agent_message":
+      return `from ${agentTitle(sender.title)}: ${content}`;
+    case "agent_notification":
+      return `${agentTitle(sender.title)} ${EVENTS[sender.event] ?? sender.event}`;
+    case "change_request_update":
+      return `PR update: ${sender.url}`;
+    default:
+      return content;
+  }
 }
 /** Up to three queued messages (first line each) around the selection, plus how many are hidden. */
 export function queueRows(
-  items: readonly QueuedMessage[],
+  items: readonly PaseoAgentQueueItem[],
   selectedId: string | null,
 ): { rows: QueueRow[]; more: number } {
   const selected = items.findIndex((item) => item.id === selectedId);
   const start = Math.max(0, Math.min(selected - VISIBLE + 1, items.length));
   const rows = items.slice(start, start + VISIBLE).map((item, offset) => {
-    const [first = "", ...rest] = item.text.split("\n");
+    const [first = "", ...rest] = describe(item).split("\n");
     return {
       id: item.id,
       label: `⧗ ${start + offset + 1}. ${first}${rest.length ? " …" : ""}`,
       selected: item.id === selectedId,
+      sending: item.state === "dispatching",
     };
   });
   return { rows, more: items.length - rows.length };
 }
 /** The selection after moving `delta`; from none, up starts at the newest and down at the oldest. */
 export function moveSelection(
-  items: readonly QueuedMessage[],
+  items: readonly PaseoAgentQueueItem[],
   selectedId: string | null,
   delta: number,
 ): string | null {
@@ -40,25 +68,66 @@ export function moveSelection(
       : Math.max(0, Math.min(items.length - 1, index + delta));
   return items[next]?.id ?? null;
 }
-/** The message queue keys act on: the selected one, else the oldest. */
-export function targetItem(
-  items: readonly QueuedMessage[],
-  selectedId: string | null,
-): QueuedMessage | null {
-  return items.find((item) => item.id === selectedId) ?? items[0] ?? null;
+export interface QueueSelection {
+  selectedId: string | null;
+  /** A multi-line message the remove key was pressed on once. */
+  confirming: string | null;
+}
+export const NO_SELECTION: QueueSelection = {
+  selectedId: null,
+  confirming: null,
+};
+export function isListed(
+  items: readonly PaseoAgentQueueItem[],
+  id: string,
+): boolean {
+  return items.some((item) => item.id === id);
+}
+/** The selection without messages that left the queue; the same one when none did. */
+export function listedSelection(
+  items: readonly PaseoAgentQueueItem[],
+  selection: QueueSelection,
+): QueueSelection {
+  const keep = (id: string | null) => (id && isListed(items, id) ? id : null);
+  const selectedId = keep(selection.selectedId);
+  const confirming = keep(selection.confirming);
+  return selectedId === selection.selectedId &&
+    confirming === selection.confirming
+    ? selection
+    : { selectedId, confirming };
 }
 /**
- * The line under the queue: its keys, how to resume a paused queue, or that a
- * multi-line message (`confirming`) needs the remove key again.
+ * The message queue keys act on: the selected one, else the oldest still waiting
+ * (of the user's own when `editing`), else the oldest, whose refusal says why.
+ */
+export function targetItem(
+  items: readonly PaseoAgentQueueItem[],
+  selectedId: string | null,
+  editing = false,
+): PaseoAgentQueueItem | null {
+  return (
+    items.find((item) => item.id === selectedId) ??
+    items.find(
+      (item) =>
+        item.state === "queued" && (!editing || item.sender.kind === "user"),
+    ) ??
+    items[0] ??
+    null
+  );
+}
+/**
+ * The line under the queue: its keys, how to resume a paused queue, why the list
+ * may be old, or that a multi-line message (`confirming`) needs the remove key again.
  */
 export function queueHint(
-  paused: boolean,
+  { paused, error }: Pick<AgentQueueSnapshot, "paused" | "error">,
   confirming: string | null,
   shortcut: (action: Action) => string | null,
 ): string {
   const remove = shortcut({ type: "queue.remove" });
   if (confirming)
     return `${remove ?? "Remove"} again removes this multi-line message`;
+  if (error) return `Queue not up to date · ${error}`;
   if (paused) return "Queue paused · Enter to resume";
   const up = shortcut({ type: "queue.select", delta: -1 });
   const down = shortcut({ type: "queue.select", delta: 1 });

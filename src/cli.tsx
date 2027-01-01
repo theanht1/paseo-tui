@@ -301,6 +301,7 @@ async function main() {
                 refreshProviders={merged.refreshProviders}
                 catalog={merged.catalog}
                 timelines={merged.timelines}
+                queues={merged.queues}
                 commands={commands}
                 hosts={hosts.port}
                 onActiveWorkspace={merged.focus}

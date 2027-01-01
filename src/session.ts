@@ -1,5 +1,6 @@
 import type { PaseoAgent } from "@getpaseo/client";
 import type { Connection } from "./connection/connect.js";
+import { createAgentQueues } from "./state/agent-queue.js";
 import { createAgentsStore } from "./state/agents-store.js";
 import { createBackgroundWorkStore } from "./state/background-work.js";
 import { createLabelCatalog } from "./state/label-catalog.js";
@@ -50,7 +51,9 @@ export function createSession(
   const labels = connection.labels
     ? createLabelCatalog(connection.labels)
     : undefined;
+  const queues = createAgentQueues(connection.queue);
   const status = watchConnection(connection, () => {
+    queues.resync();
     void agents.resync();
     void directory.resync();
     void providers.load();
@@ -101,6 +104,7 @@ export function createSession(
     openTimeline,
     subagents,
     backgroundWork,
+    queues,
     usage,
     history: connection.history,
     workspaceRead: connection.workspaceRead,
@@ -112,6 +116,7 @@ export function createSession(
     async close() {
       usage?.close();
       subagents?.close();
+      queues.close();
       stopBgDisconnect?.();
       timelines.close();
       status.close();

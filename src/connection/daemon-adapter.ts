@@ -1,5 +1,14 @@
 import { posix } from "node:path";
-import type { PaseoAgent, PaseoProject } from "@getpaseo/client";
+import type {
+  CollectionState,
+  PaseoAgent,
+  PaseoAgentHandle,
+  PaseoAgentQueueHandle,
+  PaseoAgentQueueItem,
+  PaseoProject,
+  SyncSnapshot,
+  SyncStore,
+} from "@getpaseo/client";
 import type { createHostClient } from "@getpaseo/client/node";
 import type {
   ProviderSubagentDescriptorPayload,
@@ -9,6 +18,7 @@ import type {
 import type {
   AgentBackgroundWorkItem,
   AgentFeaturesPort,
+  AgentQueuePort,
   BackgroundWorkPort,
   CheckoutPort,
   CompletionPort,
@@ -673,6 +683,8 @@ export interface BackgroundWorkDaemon {
     features?: {
       agentBackgroundWork?: boolean;
       agentBackgroundWorkStop?: boolean;
+      agentMessageQueue?: boolean;
+      nonAgentMessageQueue?: boolean;
     };
   } | null;
   listAgentBackgroundWork(
@@ -746,6 +758,59 @@ export function createBackgroundWorkAdapter(
         );
       await daemon.stopAgentBackgroundWork(agentId, item);
     },
+  };
+}
+
+/** The part of `PaseoApi["agents"]` that message queues use. */
+export interface AgentQueueHandles {
+  ref(agentId: string): Pick<PaseoAgentHandle, "send"> & {
+    queue: Pick<PaseoAgentQueueHandle, "withdraw" | "promote">;
+  };
+}
+type AgentQueueData = Pick<
+  CollectionState<PaseoAgentQueueItem, { held: boolean }>,
+  "items" | "meta"
+>;
+export interface AgentQueueDaemon
+  extends Pick<BackgroundWorkDaemon, "getLastServerInfoMessage"> {
+  /** Throws while disconnected. */
+  agentQueue(agentId: string): Pick<SyncStore<AgentQueueData>, "subscribe"> & {
+    getSnapshot(): Pick<
+      SyncSnapshot<AgentQueueData>,
+      "status" | "data" | "error"
+    >;
+  };
+}
+/** Message queues need `agentMessageQueue`, and `nonAgentMessageQueue` to queue the user's own messages. */
+export function createAgentQueueAdapter(
+  daemon: AgentQueueDaemon,
+  agents: AgentQueueHandles,
+): AgentQueuePort | null {
+  const features = daemon.getLastServerInfoMessage()?.features;
+  if (
+    features?.agentMessageQueue !== true ||
+    features.nonAgentMessageQueue !== true
+  )
+    return null;
+  return {
+    // The handle's `queue.subscribe` stays silent when a failed read recovers unchanged.
+    observe(agentId, observer) {
+      const store = daemon.agentQueue(agentId);
+      function deliver() {
+        const { status, data, error } = store.getSnapshot();
+        if (error) observer.error(error);
+        else if (status === "ready" && data)
+          observer.update({ held: data.meta.held, items: [...data.items] });
+      }
+      const stop = store.subscribe(deliver);
+      deliver();
+      return stop;
+    },
+    enqueue: (agentId, text) =>
+      agents.ref(agentId).send(text, { activeTurnBehavior: "queue" }),
+    withdraw: (agentId, id) => agents.ref(agentId).queue.withdraw(id),
+    promote: (agentId, id, behavior) =>
+      agents.ref(agentId).queue.promote(id, behavior),
   };
 }
 
@@ -898,7 +963,7 @@ export interface HistoryDaemon {
   ): Promise<{
     entries: readonly {
       agent: PaseoAgent;
-      project: { projectName: string; workspaceName?: string | null };
+      project: { projectName: string; workspaceName?: string | null } | null;
     }[];
     pageInfo: { hasMore: boolean };
     searchTruncated?: boolean | undefined;
@@ -928,8 +993,8 @@ export function createHistoryAdapter(daemon: HistoryDaemon): HistoryPort {
       return {
         entries: result.entries.map((entry) => ({
           agent: entry.agent,
-          projectName: entry.project.projectName,
-          workspaceName: entry.project.workspaceName ?? null,
+          projectName: entry.project?.projectName ?? null,
+          workspaceName: entry.project?.workspaceName ?? null,
         })),
         truncated: result.pageInfo.hasMore || result.searchTruncated === true,
       };
@@ -1041,7 +1106,9 @@ export function createTerminalListAdapter(
                   workspaceId: terminal.workspaceId,
                   cwd: terminal.cwd,
                   name: terminal.name,
-                  title: terminal.title ?? null,
+                  ...(terminal.title !== undefined
+                    ? { title: terminal.title }
+                    : {}),
                   activity: terminal.activity ?? null,
                 },
               ]

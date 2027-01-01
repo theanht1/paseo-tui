@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
+import { createAgentQueues } from "../state/agent-queue.js";
 import { agents, settle, settleUntil, setup } from "../test/app-harness.js";
+import { idleSubscription } from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
 import { REVIEW_PROMPT } from "./workspace/hunk-review.js";
 
@@ -24,6 +26,8 @@ const terminals: AppProps["terminals"] = {
         lines: [id === "hunk" ? "hunk review view" : "$"],
         totalLines: 1,
       }),
+      rename: async () => {},
+      subscribe: idleSubscription,
       kill: async () => {},
     };
   },
@@ -32,7 +36,17 @@ const terminals: AppProps["terminals"] = {
 /** The app on workspace one, with Hunk open there unless `open` is false. */
 async function start(
   ids: readonly string[],
-  { diffTool = "hunk", open = true, running = false } = {},
+  {
+    diffTool = "hunk",
+    open = true,
+    running = false,
+    extra = {},
+  }: {
+    diffTool?: string;
+    open?: boolean;
+    running?: boolean;
+    extra?: Partial<AppProps>;
+  } = {},
 ) {
   const result = await setup(
     agents
@@ -45,7 +59,7 @@ async function start(
     terminals,
     undefined,
     undefined,
-    { diffTool },
+    { diffTool, ...extra },
   );
   if (open) result.setTerminals([hunkTab]);
   await settle();
@@ -89,14 +103,27 @@ it("sends to the main agent without asking in main view", async () => {
 });
 
 it("queues the review behind a running turn", async () => {
-  const { app, ports, press } = await start(["alpha"], { running: true });
+  const { app, ports, queuePort, press } = await start(["alpha"], {
+    running: true,
+  });
   await press("g", "s");
   await settleUntil(app.lastFrame, "Review queued for Alpha agent");
   expect(app.lastFrame()).toContain("Review queued for Alpha agent");
+  expect(queuePort.enqueued).toEqual([["alpha", REVIEW_PROMPT]]);
   expect(ports.get("alpha")?.sent).toEqual([]);
-  ports.get("alpha")?.endTurn({ type: "turn_completed" });
-  await settle();
-  expect(ports.get("alpha")?.sent).toEqual([REVIEW_PROMPT]);
+});
+
+it("says to update an older host instead of queueing the review", async () => {
+  const { app, ports, press } = await start(["alpha"], {
+    running: true,
+    extra: { queues: createAgentQueues(null) },
+  });
+  await press("g", "s");
+  const refusal =
+    "Could not send the review to Alpha agent: Update this agent's host";
+  await settleUntil(app.lastFrame, refusal);
+  expect(app.lastFrame()).toContain(refusal);
+  expect(ports.get("alpha")?.sent).toEqual([]);
 });
 
 it("is in the Command Center only when the diff tool is hunk", async () => {

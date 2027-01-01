@@ -14,6 +14,11 @@ import type {
   WorkspaceReadPort,
 } from "./connection/ports.js";
 import type { LiveHost } from "./hosts.js";
+import {
+  type AgentQueue,
+  type AgentQueues,
+  unavailableQueue,
+} from "./state/agent-queue.js";
 import type { AgentsSnapshot, WorkspaceGroup } from "./state/agents-store.js";
 import type {
   AgentBackgroundWorkState,
@@ -63,6 +68,7 @@ export interface HostSession {
   fileContent: FileContentPort;
   subagents?: ProviderSubagentStore | undefined;
   backgroundWork?: BackgroundWorkStore | undefined;
+  queues: AgentQueues;
   usage?: UsageStore | undefined;
   history?: HistoryPort | undefined;
   workspaceRead?: WorkspaceReadPort | undefined;
@@ -636,6 +642,39 @@ export function createMultiHost(
     },
   };
 
+  const unlistedQueue = unavailableQueue("That item's host is not connected");
+  const hostQueues = new WeakMap<AgentQueue, AgentQueue>();
+  /** The host's queue, with requests failing at once while it is offline. */
+  function hostQueue(host: Host, queue: AgentQueue): AgentQueue {
+    const offline = () =>
+      online(host)
+        ? null
+        : { kind: "failed" as const, message: `${host.label} is offline` };
+    return {
+      supported: queue.supported,
+      subscribe: queue.subscribe,
+      getSnapshot: queue.getSnapshot,
+      enqueue: async (text) => offline() ?? queue.enqueue(text),
+      sendNow: async (id, behavior) => offline() ?? queue.sendNow(id, behavior),
+      resume: async () => offline() ?? queue.resume(),
+      remove: async (id) => offline() ?? queue.remove(id),
+      take: async (id) => offline() ?? queue.take(id),
+      clear: async () => offline() ?? queue.clear(),
+    };
+  }
+  const queues: AgentQueues = {
+    forAgent(agentId) {
+      const host = find(agentId);
+      if (!host) return unlistedQueue;
+      const queue = host.live.session.queues.forAgent(agentId);
+      const known = hostQueues.get(queue);
+      if (known) return known;
+      const wrapped = hostQueue(host, queue);
+      hostQueues.set(queue, wrapped);
+      return wrapped;
+    },
+  };
+
   /** The session each timeline store was opened on. */
   const servedBy = new WeakMap<TimelineStore, HostSession>();
   const registry = createTimelineRegistry((agent) => {
@@ -674,6 +713,7 @@ export function createMultiHost(
     terminalStream,
     subagents,
     backgroundWork,
+    queues,
     terminals: {
       ref: (id: string) => known(id).live.session.terminals.ref(id),
     } satisfies HostSession["terminals"],

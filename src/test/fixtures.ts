@@ -1,9 +1,21 @@
-import type { PaseoAgent, PaseoAgentListResult } from "@getpaseo/client";
+import type {
+  PaseoAgent,
+  PaseoAgentListResult,
+  PaseoTerminalSubscription,
+} from "@getpaseo/client";
 import type { AgentTimelinePage } from "../connection/ports.js";
 import type {
   TimelineSnapshot,
   TimelineStore,
 } from "../state/timeline-store.js";
+
+/** A terminal handle's `subscribe` for tests that never stream through it. */
+export function idleSubscription(): PaseoTerminalSubscription {
+  return Object.assign(() => {}, {
+    ready: Promise.resolve(),
+    release: async () => {},
+  });
+}
 
 export function agent(
   id: string,
