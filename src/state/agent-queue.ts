@@ -3,7 +3,11 @@ import type {
   PaseoAgentQueueItem,
   PaseoAgentQueuePromoteResult,
 } from "@getpaseo/client";
-import type { AgentQueuePort } from "../connection/ports.js";
+import type {
+  AgentAttachment,
+  AgentQueuePort,
+  PrepareExtras,
+} from "../connection/ports.js";
 import { createEmitter } from "./emitter.js";
 import type { TimelineRegistry } from "./timeline-registry.js";
 
@@ -17,20 +21,22 @@ export interface AgentQueueSnapshot {
 }
 type Failed = { kind: "failed"; message: string };
 export type QueueResult = { kind: "done" } | Failed;
-export type TakeResult = { kind: "taken"; text: string } | Failed;
+export type TakeResult =
+  | { kind: "taken"; text: string; attachments?: readonly AgentAttachment[] }
+  | Failed;
 /** One agent's messages waiting on its host. */
 export interface AgentQueue {
   /** False when the host cannot queue messages; every request then fails. */
   readonly supported: boolean;
   subscribe(listener: () => void): () => void;
   getSnapshot(): AgentQueueSnapshot;
-  enqueue(text: string): Promise<QueueResult>;
+  enqueue(text: string, prepare?: PrepareExtras): Promise<QueueResult>;
   /** Sends the message, and all before it, into the running turn or replacing it. */
   sendNow(id: string, behavior: "steer" | "interrupt"): Promise<QueueResult>;
   /** Sends every waiting message, which unpauses the queue. */
   resume(): Promise<QueueResult>;
   remove(id: string): Promise<QueueResult>;
-  /** Removes the message and returns its text (to edit it in the prompt). */
+  /** Removes the message and returns its text and attachments (to edit it in the prompt). */
   take(id: string): Promise<TakeResult>;
   /** Removes the user's own waiting messages. */
   clear(): Promise<QueueResult>;
@@ -60,8 +66,6 @@ function editRefusal(item: PaseoAgentQueueItem): string | null {
   if (item.state === "dispatching") return MISSED.already_dispatching;
   if (item.sender.kind !== "user")
     return "Only your own messages can be edited";
-  if (item.attachments?.length)
-    return "Edit this message in the Paseo app: it has attachments";
   if (item.providerSwitch)
     return "Edit this message in the Paseo app: it switches provider";
   return null;
@@ -128,7 +132,14 @@ function createAgentQueue(port: AgentQueuePort, agentId: string) {
     }
     try {
       const result = await port.withdraw(agentId, id);
-      if (result.withdrawn) return { kind: "taken", text: result.item.text };
+      if (result.withdrawn) {
+        const { text, attachments } = result.item;
+        return {
+          kind: "taken",
+          text,
+          ...(attachments?.length ? { attachments } : {}),
+        };
+      }
       return result.reason === "not_found"
         ? { kind: "missing" }
         : bringBack(MISSED[result.reason]);
@@ -170,9 +181,9 @@ function createAgentQueue(port: AgentQueuePort, agentId: string) {
       };
     },
     getSnapshot: () => snapshot,
-    async enqueue(text: string): Promise<QueueResult> {
+    async enqueue(text: string, prepare?: PrepareExtras): Promise<QueueResult> {
       try {
-        await port.enqueue(agentId, text);
+        await port.enqueue(agentId, text, await prepare?.());
         return DONE;
       } catch (error) {
         return failed(errorMessage(error));

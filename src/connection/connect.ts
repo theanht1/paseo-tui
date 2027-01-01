@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient, parseHostTarget } from "@getpaseo/client/node";
 import packageJson from "../../package.json" with { type: "json" };
+import { createAttachmentAdapter } from "./attachment-adapter.js";
 import {
   closeDaemon,
   createAgentFeaturesAdapter,
@@ -33,6 +34,7 @@ import { readLocalCredentialForTarget } from "./local-credential.js";
 import type {
   AgentFeaturesPort,
   AgentQueuePort,
+  AttachmentPort,
   FileContentPort,
   HistoryPort,
   HostConnectionState,
@@ -60,6 +62,7 @@ export interface Connection {
   git: ReturnType<typeof createGitAdapter>;
   directories: ReturnType<typeof createDirectoryAdapter>;
   fileContent: FileContentPort;
+  attachments: AttachmentPort;
   subagents: ReturnType<typeof createSubagentAdapter>;
   backgroundWork: ReturnType<typeof createBackgroundWorkAdapter>;
   /** Null when the daemon lacks `agentMessageQueue` or `nonAgentMessageQueue`. */
@@ -229,6 +232,7 @@ export async function connect(
     git: createGitAdapter(daemon),
     directories: createDirectoryAdapter(daemon),
     fileContent: createFileContentAdapter(daemon),
+    attachments: createAttachmentAdapter(daemon),
     subagents: createSubagentAdapter(daemon),
     backgroundWork: createBackgroundWorkAdapter(daemon),
     queue: createAgentQueueAdapter(daemon, api.agents),

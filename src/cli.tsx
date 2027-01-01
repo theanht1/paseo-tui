@@ -31,6 +31,10 @@ import {
   loadThinkingPreference,
   thinkingPreferencePath,
 } from "./ui/agent/thinking-preference.js";
+import {
+  nodeClipboardReadRunner,
+  systemClipboardImage,
+} from "./ui/attachments/clipboard-image.js";
 import { createCommandRegistry } from "./ui/command-center/registry.js";
 import { loadUserConfig, userConfigPath } from "./ui/config/user-config.js";
 import { nodeClipboardRunner, systemClipboard } from "./ui/copy/clipboard.js";
@@ -315,6 +319,12 @@ async function main() {
                 completions={merged.completions}
                 directories={merged.directories}
                 agentFiles={merged.agentFiles}
+                attachmentHost={merged.agentAttachments}
+                clipboardImages={systemClipboardImage(
+                  process.platform,
+                  process.env,
+                  nodeClipboardReadRunner,
+                )}
                 localCopies={nodeLocalCopies}
                 systemClipboard={systemClipboard(
                   process.platform,

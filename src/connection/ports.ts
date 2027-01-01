@@ -11,8 +11,11 @@ import type {
   TerminalStreamEvent,
 } from "@getpaseo/client";
 import type {
+  AgentAttachment,
+  ForgeSearchItem,
   ProviderSubagentDescriptorPayload,
   SessionOutboundMessage,
+  UploadedFileAttachment,
   UsageReportEntry,
 } from "@getpaseo/protocol/messages";
 import type {
@@ -230,7 +233,7 @@ export interface AgentQueuePort {
       error(error: unknown): void;
     },
   ): () => void;
-  enqueue(agentId: string, text: string): Promise<void>;
+  enqueue(agentId: string, text: string, extras?: MessageExtras): Promise<void>;
   withdraw(agentId: string, id: string): Promise<PaseoAgentQueueWithdrawResult>;
   /** Sends the message, and all before it, now: into the running turn or replacing it. */
   promote(
@@ -413,4 +416,43 @@ export interface WorkspaceLabelEdit {
   name: string;
   newName?: string;
   color?: WorkspaceLabelDefinition["color"];
+}
+
+export type { AgentAttachment, ForgeSearchItem };
+/** What a message carries besides its text. */
+export interface MessageExtras {
+  /** The timeline repeats it as the prompt's `clientMessageId`. */
+  messageId: string;
+  attachments: AgentAttachment[];
+}
+/** Gets a message's extras ready (uploads its files) as part of sending it. */
+export type PrepareExtras = () => Promise<MessageExtras>;
+/** A file of this machine, before it is uploaded. */
+export interface UploadCandidate {
+  fileName: string;
+  size: number;
+  /** Sent for the model to look at, rather than as a file the agent can read. */
+  image: boolean;
+}
+export interface UploadFile extends Omit<UploadCandidate, "size"> {
+  mimeType: string;
+  bytes: Uint8Array;
+}
+/** Prompt attachments on one host. */
+export interface AttachmentPort {
+  /** Why the host would not take the file; null when it would. */
+  refusal(file: UploadCandidate): string | null;
+  upload(file: UploadFile): Promise<UploadedFileAttachment>;
+  /** Issues and pull requests of the repository checked out at `cwd`. */
+  searchForge(cwd: string, query: string): Promise<ForgeSearchItem[]>;
+}
+/** `AttachmentPort` on the host that owns an agent. */
+export interface AgentAttachmentsPort {
+  refusal(agentId: string, file: UploadCandidate): string | null;
+  upload(agentId: string, file: UploadFile): Promise<UploadedFileAttachment>;
+  searchForge(
+    agentId: string,
+    cwd: string,
+    query: string,
+  ): Promise<ForgeSearchItem[]>;
 }

@@ -264,6 +264,21 @@ export const BINDINGS: readonly Binding[] = [
     inert: true,
   },
   {
+    keys: "Ctrl-V",
+    modes: ["insert"],
+    context: "pane",
+    action: { type: "prompt.pasteImage" },
+    description: "Attach image from the clipboard",
+  },
+  {
+    keys: "Backspace",
+    modes: ["insert"],
+    context: "pane",
+    action: { type: "normal" },
+    description: "In an empty prompt, remove the last attachment",
+    inert: true,
+  },
+  {
     keys: "/ · @",
     modes: ["insert"],
     context: "pane",

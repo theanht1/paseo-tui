@@ -906,6 +906,33 @@ it("reads file bytes from the agent's host rather than the focused host", async 
   expect(calls).toEqual(["build.fileContent(~/shot.png, 512, 0)"]);
 });
 
+it("takes attachments to the agent's host, refusing at once while it is offline", async () => {
+  let status: HostConnectionState = { status: "connected" };
+  const { multi, hosts } = setup({
+    status: { subscribe: () => () => {}, getSnapshot: () => status },
+  });
+  const asked: string[] = [];
+  for (const host of hosts.getSnapshot())
+    host.live.session.attachments = {
+      refusal: () => null,
+      upload: unexpected,
+      async searchForge(cwd, query) {
+        asked.push(`${host.id}: ${cwd} ${query}`);
+        return [];
+      },
+    };
+  const file = { fileName: "shot.png", size: 1, image: true };
+  const port = multi.agentAttachments;
+  expect(port.refusal("a2", file)).toBeNull();
+  expect(await port.searchForge("a2", "/repo", "login")).toEqual([]);
+  expect(asked).toEqual(["build: /repo login"]);
+  status = { status: "disconnected" };
+  expect(port.refusal("a2", file)).toBe("Build is offline");
+  await expect(port.searchForge("a2", "/repo", "login")).rejects.toThrow(
+    "Build is offline",
+  );
+  expect(asked).toHaveLength(1);
+});
 it("sends queue requests to the agent's host, following it to a replacement session", async () => {
   const old = new FakeAgentQueuePort();
   const { multi, hosts, local, calls } = setup({

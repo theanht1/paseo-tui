@@ -332,6 +332,19 @@ describe("timeline store", () => {
     await store.send("retry");
     expect(store.getSnapshot().lastActionError).toBeNull();
   });
+  it("sends what a prompt carries, even without text, unless preparing it fails", async () => {
+    const port = new FakeAgent();
+    const store = createTimelineStore(port);
+    await store.open();
+    const extras = { messageId: "m", attachments: [] };
+    await store.send("", async () => extras);
+    expect([port.sent, port.sentExtras]).toEqual([[""], [extras]]);
+    await store.send("look", async () => {
+      throw Error("upload failed");
+    });
+    expect(port.sent).toEqual([""]);
+    expect(store.getSnapshot().lastActionError).toBe("upload failed");
+  });
   it("steers into the turn and leaves the permission to the daemon's resolution", async () => {
     const port = new FakeAgent();
     port.current = agent("a", { pendingPermissions: [permission] });

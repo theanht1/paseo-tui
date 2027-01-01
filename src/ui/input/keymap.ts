@@ -50,6 +50,8 @@ export type Action =
         | "hint.start"
         | "hint.cancel"
         | "prompt.edit"
+        /** Attaches the image on this machine's clipboard to the prompt. */
+        | "prompt.pasteImage"
         | "subagents.open"
         | "backgroundWork.open"
         | "heartbeats.open"

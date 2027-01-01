@@ -113,6 +113,7 @@ export function createSession(
     completions: connection.completions,
     directories: connection.directories,
     fileContent: connection.fileContent,
+    attachments: connection.attachments,
     async close() {
       usage?.close();
       subagents?.close();

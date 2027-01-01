@@ -87,7 +87,12 @@ export function CommandCenter({
   const selected = entry?.selected ?? root.selected;
   const [choices, setChoices] = useState<
     | { kind: "loading" }
-    | { kind: "ready"; items: readonly CommandItem[] }
+    | {
+        kind: "ready";
+        items: readonly CommandItem[];
+        /** The search the items answer. */
+        answers?: { step: CommandStep; query: string };
+      }
     | { kind: "error"; message: string }
   >({ kind: "ready", items: [] });
   useEffect(() => {
@@ -127,7 +132,8 @@ export function CommandCenter({
     const timer = setTimeout(() => {
       step.search(query).then(
         (items) => {
-          if (active) setChoices({ kind: "ready", items });
+          if (active)
+            setChoices({ kind: "ready", items, answers: { step, query } });
         },
         (error: unknown) => {
           if (active)
@@ -253,6 +259,10 @@ export function CommandCenter({
   const start = Math.max(0, index - capacity + 1);
   function run(at: number) {
     const latest = stackRef.current.at(-1)?.query ?? rootRef.current.query;
+    if (step?.kind === "search" && step.exact) {
+      const answers = choices.kind === "ready" ? choices.answers : undefined;
+      if (answers?.step !== step || answers.query !== latest) return;
+    }
     const row = (latest === query ? results : rank(candidates, latest))[at];
     if (!row) return;
     proceed(row.item.run());

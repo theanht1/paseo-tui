@@ -15,6 +15,7 @@ import { createRoot, flushSync } from "@opentui/react";
 import { afterEach } from "vitest";
 import type {
   HistoryEntry,
+  MessageExtras,
   RewindMode,
   TimelineCursor,
   WorkspaceRecovery,
@@ -169,6 +170,8 @@ export interface FakeHistoryOptions {
 }
 export class FakeAgent implements AgentPort {
   sent: string[] = [];
+  /** What each sent prompt carried besides its text. */
+  sentExtras: (MessageExtras | undefined)[] = [];
   responses: { id: string; response: AgentPermissionResponse }[] = [];
   canceled = 0;
   sendError: Error | null = null;
@@ -270,8 +273,9 @@ export class FakeAgent implements AgentPort {
     if (!this.history?.rewind) throw new Error("unexpected catch-up");
     return this.rows([cursor.seq + 1]);
   }
-  async send(text: string) {
+  async send(text: string, extras?: MessageExtras) {
     this.sent.push(text);
+    this.sentExtras.push(extras);
     await this.sendGate;
     if (this.sendError) throw this.sendError;
   }

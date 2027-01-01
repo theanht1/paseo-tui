@@ -66,6 +66,7 @@ import {
   historyLabel,
   isExpandable,
   planLabel,
+  type SentLabels,
   toBlocks,
   toolGlyph,
   toolSummary,
@@ -354,6 +355,7 @@ export function TimelineView({
   hinting = false,
   onHintDone = () => {},
   working = false,
+  sent,
 }: {
   store: TimelineStore;
   agent: TimelineAgent;
@@ -368,6 +370,7 @@ export function TimelineView({
   onHintDone?(): void;
   /** Additional working state (e.g., running subagent or background work while turn is idle). */
   working?: boolean;
+  sent?: SentLabels;
 }) {
   const context = useContext(ThemeContext);
   if (!context) throw Error("ThemeContext required");
@@ -376,8 +379,8 @@ export function TimelineView({
   const snapshot = useStore(store);
   const { blocks, owners } = useMemo(() => {
     const owners = new Map<number, string>();
-    return { blocks: toBlocks(snapshot.rows, owners), owners };
-  }, [snapshot.rows]);
+    return { blocks: toBlocks(snapshot.rows, owners, sent), owners };
+  }, [snapshot.rows, sent]);
   /** One page-in at a time per pane, shared by search matches and prompt jumps. */
   const reveals = useMemo(() => createRevealTracker(store.reveal), [store]);
   const historySearch = useMemo(

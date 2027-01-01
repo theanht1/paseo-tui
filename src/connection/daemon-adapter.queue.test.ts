@@ -91,6 +91,7 @@ test("queues, withdraws and promotes through the agent's handle", async () => {
   const agents = new FakeAgents();
   const port = adapter(new FakeDaemon(), agents);
   await port.enqueue("a", "review");
+  await port.enqueue("a", "look", { messageId: "m", attachments: [] });
   expect(await port.withdraw("a", "one")).toEqual({
     withdrawn: false,
     reason: "not_found",
@@ -100,6 +101,12 @@ test("queues, withdraws and promotes through the agent's handle", async () => {
   });
   expect(agents.calls).toEqual([
     ["send", "a", "review", { activeTurnBehavior: "queue" }],
+    [
+      "send",
+      "a",
+      "look",
+      { activeTurnBehavior: "queue", messageId: "m", attachments: [] },
+    ],
     ["withdraw", "a", "one"],
     ["promote", "a", "one", "interrupt"],
   ]);

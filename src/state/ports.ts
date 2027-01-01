@@ -16,6 +16,7 @@ import type {
   AgentFeaturesPort,
   AgentTimelinePage,
   ForkAttachment,
+  MessageExtras,
   RewindMode,
   TimelineCursor,
   TimelinePromptIndex,
@@ -100,7 +101,7 @@ export interface AgentPort {
   subscribe(
     handler: (event: PaseoAgentTimelineEvent) => void,
   ): (() => void) & { ready: Promise<void> };
-  send(text: string): Promise<void>;
+  send(text: string, extras?: MessageExtras): Promise<void>;
   /**
    * Admit a message into the running turn. The daemon denies the permissions the
    * turn is blocked on so the agent reads it in the same turn (a denied plan stays
@@ -286,7 +287,7 @@ export function createAgentPort(
         projection: "canonical",
       }),
     subscribe: (handler) => handle.timeline.subscribe(handler),
-    send: (text) => handle.send(text),
+    send: (text, extras) => handle.send(text, extras),
     steer: (text) => handle.send(text, { activeTurnBehavior: "steer" }),
     interrupt: (text) => handle.send(text, { activeTurnBehavior: "interrupt" }),
     respondToPermission: (requestId, response) =>

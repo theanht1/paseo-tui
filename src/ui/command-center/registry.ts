@@ -196,6 +196,8 @@ export type CommandStep =
       placeholder: string;
       /** Fills the terminal height to list more rows (long lists such as History). */
       tall?: true;
+      /** Rows can be picked only once they answer what is typed, not an earlier search. */
+      exact?: true;
       search(query: string): Promise<readonly CommandItem[]>;
     }
   | {

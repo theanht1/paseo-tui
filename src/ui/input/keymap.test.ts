@@ -316,7 +316,9 @@ test("every palette action is what its shortcut dispatches", () => {
       const reached = binding.keys.split(" / ").some((alternative) => {
         let mode: Mode = binding.modes.includes("prefix")
           ? { kind: "prefix" }
-          : { kind: "normal", pending: "" };
+          : binding.modes.includes("normal")
+            ? { kind: "normal", pending: "" }
+            : { kind: "insert" };
         let action = null;
         for (const stroke of strokes(alternative)) {
           const result = dispatch(mode, binding.context ?? "pane", stroke);

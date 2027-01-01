@@ -119,7 +119,7 @@ describe("queue rows", () => {
     const sender = JSON.parse('{ "kind": "carrier_pigeon" }');
     expect(label(sender, "coo")).toBe("⧗ 1. coo");
   });
-  it("says when a message is only attachments", () => {
+  it("says what a message carries", () => {
     const attachments: PaseoAgentQueueItem["attachments"] = [
       { type: "text", mimeType: "text/plain", text: "log" },
     ];
@@ -127,7 +127,7 @@ describe("queue rows", () => {
       "⧗ 1. (attachments only)",
     );
     expect(label({ kind: "user" }, "see log", { attachments })).toBe(
-      "⧗ 1. see log",
+      "⧗ 1. see log · 1 attachment",
     );
   });
   it("marks a message the host has started sending", () => {

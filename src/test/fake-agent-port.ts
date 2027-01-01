@@ -1,6 +1,6 @@
 import type { PaseoAgent, PaseoAgentTimelineEvent } from "@getpaseo/client";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
-import type { TimelineCursor } from "../connection/ports.js";
+import type { MessageExtras, TimelineCursor } from "../connection/ports.js";
 import type { AgentPort, TimelinePage } from "../state/ports.js";
 import { agent, page } from "./fixtures.js";
 
@@ -22,6 +22,8 @@ export class FakeAgent implements AgentPort {
   tailCalls: number[] = [];
   current: PaseoAgent | null = agent("a");
   sent: string[] = [];
+  /** What each sent prompt carried besides its text. */
+  sentExtras: (MessageExtras | undefined)[] = [];
   sendError: Error | null = null;
   responded: string[] = [];
   responseResult: Promise<void> = Promise.resolve();
@@ -73,9 +75,10 @@ export class FakeAgent implements AgentPort {
     if (!next) throw new Error("No catch-up page");
     return next;
   }
-  async send(text: string) {
+  async send(text: string, extras?: MessageExtras) {
     if (this.sendError) throw this.sendError;
     this.sent.push(text);
+    this.sentExtras.push(extras);
   }
   steered: string[] = [];
   async steer(text: string) {

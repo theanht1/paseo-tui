@@ -22,6 +22,8 @@ import {
   type TakeResult,
 } from "../../state/agent-queue.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
+import { AttachmentRow } from "../attachments/AttachmentRow.js";
+import type { PromptAttachments } from "../attachments/prompt-attachments.js";
 import { BackgroundWorkPill } from "../background-work/BackgroundWorkPill.js";
 import type { BackgroundWorkPillView } from "../background-work/background-work.js";
 import type { CopyEffect } from "../copy/copy-mode.js";
@@ -94,6 +96,7 @@ export function AgentPane({
   prefix,
   onSearchStatus,
   drafts,
+  attachments,
   completions,
   editPrompt,
   editRequest = 0,
@@ -126,6 +129,7 @@ export function AgentPane({
   prefix: Stroke;
   onSearchStatus: (status: string) => void;
   drafts: PromptDrafts;
+  attachments: PromptAttachments;
   completions?: CompletionPort;
   editPrompt?(text: string): Promise<string>;
   /** Incremented to open the prompt in the file editor (Command Center action). */
@@ -179,6 +183,7 @@ export function AgentPane({
     latestSelection.current = { ...latestSelection.current, ...patch };
     setSelection(latestSelection.current);
   }
+  const attached = attachments.forAgent(agent.id);
   const prompt = useRef<PromptControls>(null);
   /** Adds text below any draft; the prompt may have left the screen by then. */
   function restoreDraft(text: string) {
@@ -219,7 +224,9 @@ export function AgentPane({
   async function editQueued(queue: AgentQueue, id: string) {
     await drafts.track(agent.id, "take", async () => {
       const result = await report(queue, queue.take(id));
-      if (result.kind === "taken") restoreDraft(result.text);
+      if (result.kind !== "taken") return;
+      if (result.attachments) attached.restore(result.attachments);
+      if (result.text.trim()) restoreDraft(result.text);
     });
   }
   function queueAction(action: Action) {
@@ -287,6 +294,12 @@ export function AgentPane({
         void store.stop();
         return;
       }
+      if (action.type === "prompt.pasteImage") {
+        void attached.attachClipboard().then((problem) => {
+          if (problem) onNotice(problem);
+        });
+        return;
+      }
       if (action.type.startsWith("queue.")) {
         queueAction(action);
         return;
@@ -329,6 +342,7 @@ export function AgentPane({
           hinting={focused && mode.kind === "hint"}
           onHintDone={() => setMode({ kind: "normal", pending: "" })}
           working={working}
+          sent={attachments.sent}
         />
       </MarkdownAssetsContext>
       <box height={1} flexShrink={0} />
@@ -379,6 +393,7 @@ export function AgentPane({
           )}
         />
       ) : null}
+      {archived ? null : <AttachmentRow attachments={attached} width={width} />}
       {archived ? (
         <ArchivedCallout
           state={unarchive}
@@ -399,6 +414,7 @@ export function AgentPane({
           agentId={agent.id}
           cwd={agent.cwd}
           drafts={drafts}
+          attachments={attached}
           completions={completions}
           editPrompt={editPrompt}
           editRequest={editRequest}

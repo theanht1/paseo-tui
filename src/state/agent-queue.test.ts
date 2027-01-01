@@ -217,6 +217,15 @@ describe("sending messages", () => {
   it("queues a message and reports why the host refused one", async () => {
     expect(await queue.enqueue("review")).toEqual({ kind: "done" });
     expect(port.enqueued).toEqual([["a", "review"]]);
+    const extras = { messageId: "m", attachments: [] };
+    await queue.enqueue("look", async () => extras);
+    expect(port.enqueuedExtras).toEqual([undefined, extras]);
+    expect(
+      await queue.enqueue("look", async () => {
+        throw Error("upload failed");
+      }),
+    ).toEqual({ kind: "failed", message: "upload failed" });
+    expect(port.enqueued).toHaveLength(2);
     port.error = Error("offline");
     expect(await queue.enqueue("review")).toEqual({
       kind: "failed",
@@ -264,6 +273,15 @@ describe("editing a message", () => {
   const attachments: PaseoAgentQueueItem["attachments"] = [
     { type: "text", mimeType: "text/plain", text: "notes" },
   ];
+  it("returns the attachments too", async () => {
+    show(queueItem("one", { attachments }));
+    port.withdrawnAttachments = attachments;
+    expect(await queue.take("one")).toEqual({
+      kind: "taken",
+      text: "one",
+      attachments,
+    });
+  });
   const providerSwitch: PaseoAgentQueueItem["providerSwitch"] = {
     provider: "claude",
   };
@@ -272,8 +290,6 @@ describe("editing a message", () => {
     agentId: "b",
   };
   const otherSender = "Only your own messages can be edited";
-  const hasAttachments =
-    "Edit this message in the Paseo app: it has attachments";
   it.each([
     [
       "a message being sent",
@@ -284,11 +300,6 @@ describe("editing a message", () => {
       "another sender's message",
       { sender, attachments, providerSwitch },
       otherSender,
-    ],
-    [
-      "a message with attachments",
-      { attachments, providerSwitch },
-      hasAttachments,
     ],
     [
       "a message that switches provider",

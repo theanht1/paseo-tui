@@ -13,6 +13,10 @@ import {
   contextWindow,
 } from "../agent/context-window.js";
 import type { ReadAction } from "../agent/read-state.js";
+import {
+  type AttachContext,
+  attachCommands,
+} from "../attachments/attach-commands.js";
 import type { UsageConfig } from "../config/user-config.js";
 import type { FileLink } from "../file-links/links.js";
 import { type Action, type Binding, paletteActions } from "../input/keymap.js";
@@ -101,6 +105,8 @@ export interface BuiltinContext {
   sendReview?(): CommandStep | undefined;
   /** Asks the hosts to rediscover their providers (Refresh providers). */
   refreshProviders?(): void;
+  /** Attaches to the focused agent's prompt, and removes from it. */
+  attach?: AttachContext | undefined;
 }
 export interface ReadContext {
   workspace: WorkspaceRow | null;
@@ -578,6 +584,7 @@ function agentCommands(context: BuiltinContext): CommandItem[] {
       }),
     });
   }
+  if (context.attach) items.push(...attachCommands(context.attach));
   return agent ? viewOnlyCommands(agent, items) : items;
 }
 

@@ -91,10 +91,28 @@ export function isExpandable(block: Block): boolean {
   );
 }
 
+/** Labels of what a message sent from here carried, by its id. */
+export type SentLabels = (messageId: string) => readonly string[];
+type UserMessage = Extract<AgentTimelineItem, { type: "user_message" }>;
+/** The message, then one line for each thing it carried. */
+function userText(
+  { text, images = [], messageId, clientMessageId }: UserMessage,
+  sent: SentLabels | undefined,
+): string {
+  const id = clientMessageId ?? messageId;
+  const labels = [
+    ...images.map(({ fileName }) => `[image ${fileName}]`),
+    ...(id === undefined ? [] : (sent?.(id) ?? [])),
+  ];
+  if (text.trim()) return [text, ...labels].join("\n");
+  // The host tells of images only, so whatever else it was can't be named.
+  return labels.length ? labels.join("\n") : "[attachment]";
+}
 /** `owners`, when given, receives the block key of every user and assistant message row. */
 export function toBlocks(
   rows: readonly { seq: number; start?: number; item: TimelineItem }[],
   owners?: Map<number, string>,
+  sent?: SentLabels,
 ): Block[] {
   const latest = new Map<string, ToolCallTimelineItem>();
   for (const { item } of rows)
@@ -155,7 +173,7 @@ export function toBlocks(
         blocks.push({
           kind: "user",
           key: `user:${seq}`,
-          text: fork ? fork.prompt : item.text,
+          text: fork ? fork.prompt : userText(item, sent),
         });
         owners?.set(seq, `user:${seq}`);
         break;

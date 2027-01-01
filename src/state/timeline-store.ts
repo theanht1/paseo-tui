@@ -6,6 +6,7 @@ import type {
 } from "@getpaseo/protocol/agent-types";
 import type {
   ForkAttachment,
+  PrepareExtras,
   RewindMode,
   TimelineCursor,
 } from "../connection/ports.js";
@@ -438,10 +439,11 @@ export function createTimelineStore(
         publish({ ...snapshot, lastActionError: errorMessage(error) });
     }
   }
-  async function send(text: string) {
+  /** `prepare` gets the prompt's attachments ready; with them the text may be blank. */
+  async function send(text: string, prepare?: PrepareExtras) {
     const prompt = text.trim();
-    if (prompt.length === 0) return;
-    await action(() => port.send(prompt));
+    if (prompt.length === 0 && !prepare) return;
+    await action(async () => port.send(prompt, await prepare?.()));
   }
   /** Answer pending permissions with a message; the daemon resolves them. */
   async function steer(text: string) {

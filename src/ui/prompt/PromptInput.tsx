@@ -1,4 +1,5 @@
-import type { TextareaRenderable } from "@opentui/core";
+import { homedir } from "node:os";
+import { decodePasteBytes, type TextareaRenderable } from "@opentui/core";
 import {
   type Ref,
   useCallback,
@@ -13,6 +14,8 @@ import {
 import type { CompletionPort } from "../../connection/ports.js";
 import type { AgentQueue } from "../../state/agent-queue.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
+import { pastedImage } from "../attachments/local-files.js";
+import type { AgentAttachments } from "../attachments/prompt-attachments.js";
 import { useKeyOwner } from "../input/key-router.js";
 import {
   backgroundProp,
@@ -52,6 +55,7 @@ interface PromptInputProps {
   agentId: string;
   cwd: string;
   drafts: PromptDrafts;
+  attachments: AgentAttachments;
   completions?: CompletionPort;
   editPrompt?(text: string): Promise<string>;
   editRequest?: number;
@@ -73,6 +77,7 @@ export function PromptInput({
   agentId,
   cwd,
   drafts,
+  attachments,
   completions,
   editPrompt,
   editRequest = 0,
@@ -213,7 +218,15 @@ export function PromptInput({
     replace(step.text, step.text.length);
     return true;
   }
+  async function attachPasted(path: string, text: string) {
+    const problem = await attachments.attachFile(path);
+    if (!problem) return;
+    onNotice(problem);
+    editor.current?.insertText(text);
+  }
   useKeyOwner(focused && !sending, (key) => {
+    if (key.name === "backspace" && editor.current?.plainText === "")
+      return attachments.removeLast();
     if (key.ctrl && key.name === "g" && editPrompt) {
       void openEditor();
       return true;
@@ -246,7 +259,13 @@ export function PromptInput({
   async function send() {
     const text = editor.current?.plainText ?? "";
     if (drafts.pending(agentId)) return;
-    if (!text.trim()) {
+    const { items, attaching } = attachments.getSnapshot();
+    if (attaching) {
+      onNotice("Still attaching; press Enter again once it is done");
+      return;
+    }
+    const prepare = items.length ? () => attachments.prepare(items) : undefined;
+    if (!text.trim() && !prepare) {
       const waiting = queue?.getSnapshot();
       if (!queue || !waiting?.paused || waiting.error || !waiting.items.length)
         return;
@@ -259,20 +278,24 @@ export function PromptInput({
     if (queue && (kind === "running" || kind === "stopping")) {
       // Typing goes on while the host accepts the message; only Enter waits.
       const result = await drafts.track(agentId, "submit", () =>
-        queue.enqueue(text),
+        queue.enqueue(text, prepare),
       );
       if (result.kind === "failed") onNotice(`Not queued: ${result.message}`);
-      else drafts.accepted(agentId, text, apply);
+      else {
+        drafts.accepted(agentId, text, apply);
+        attachments.remove(items);
+      }
       return;
     }
     setSending(true);
     try {
-      await drafts.track(agentId, "submit", () => store.send(text));
+      await drafts.track(agentId, "submit", () => store.send(text, prepare));
     } finally {
       setSending(false);
     }
     if (!store.getSnapshot().lastActionError) {
       drafts.accepted(agentId, text, apply);
+      attachments.remove(items);
       onClose();
     }
   }
@@ -389,6 +412,13 @@ export function PromptInput({
         onContentChange={sync}
         onCursorChange={sync}
         onSubmit={() => void send()}
+        onPaste={(event) => {
+          const text = decodePasteBytes(event.bytes);
+          const path = pastedImage(text, homedir());
+          if (!path) return;
+          event.preventDefault();
+          void attachPasted(path, text);
+        }}
       />
     </box>
   );

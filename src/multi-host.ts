@@ -1,7 +1,9 @@
 import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
 import type {
+  AgentAttachmentsPort,
   AgentBackgroundWorkItem,
   AgentFilesPort,
+  AttachmentPort,
   CompletionPort,
   DirectoryPort,
   FileContentPort,
@@ -66,6 +68,7 @@ export interface HostSession {
   completions: CompletionPort;
   directories: DirectoryPort;
   fileContent: FileContentPort;
+  attachments?: AttachmentPort | undefined;
   subagents?: ProviderSubagentStore | undefined;
   backgroundWork?: BackgroundWorkStore | undefined;
   queues: AgentQueues;
@@ -654,7 +657,8 @@ export function createMultiHost(
       supported: queue.supported,
       subscribe: queue.subscribe,
       getSnapshot: queue.getSnapshot,
-      enqueue: async (text) => offline() ?? queue.enqueue(text),
+      enqueue: async (text, prepare) =>
+        offline() ?? queue.enqueue(text, prepare),
       sendNow: async (id, behavior) => offline() ?? queue.sendNow(id, behavior),
       resume: async () => offline() ?? queue.resume(),
       remove: async (id) => offline() ?? queue.remove(id),
@@ -674,6 +678,12 @@ export function createMultiHost(
       return wrapped;
     },
   };
+
+  function attachmentsOf(agentId: string): AttachmentPort {
+    const port = owner(agentId).live.session.attachments;
+    if (!port) throw Error("This agent's host takes no attachments");
+    return port;
+  }
 
   /** The session each timeline store was opened on. */
   const servedBy = new WeakMap<TimelineStore, HostSession>();
@@ -732,6 +742,19 @@ export function createMultiHost(
       read: async (agentId, path, options) =>
         owner(agentId).live.session.fileContent.read(path, options),
     } satisfies AgentFilesPort,
+    /** Prompt attachments go to the host that owns the agent; an offline one refuses at once. */
+    agentAttachments: {
+      refusal(agentId, file) {
+        try {
+          return attachmentsOf(agentId).refusal(file);
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      },
+      upload: async (agentId, file) => attachmentsOf(agentId).upload(file),
+      searchForge: async (agentId, cwd, query) =>
+        attachmentsOf(agentId).searchForge(cwd, query),
+    } satisfies AgentAttachmentsPort,
     get history() {
       return historyHosts().length ? history : null;
     },

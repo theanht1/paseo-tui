@@ -21,6 +21,7 @@ import {
   useState,
 } from "react";
 import type {
+  AgentAttachmentsPort,
   AgentFilesPort,
   CompletionPort,
   DirectoryPort,
@@ -104,6 +105,8 @@ import {
 } from "./agent/sidebar-sections.js";
 import type { ThinkingPreference } from "./agent/thinking-preference.js";
 import { labelChips } from "./agent/workspace-meta.js";
+import type { ClipboardImages } from "./attachments/clipboard-image.js";
+import { createPromptAttachments } from "./attachments/prompt-attachments.js";
 import { BackgroundWorkPopup } from "./background-work/BackgroundWorkPopup.js";
 import { backgroundWorkPill } from "./background-work/background-work.js";
 import { promptJumpStep } from "./command-center/agent-history.js";
@@ -359,6 +362,10 @@ export interface AppProps {
   directories?: DirectoryPort;
   /** Reads files on an agent's host: previews, and opening files that live on another machine. */
   agentFiles?: AgentFilesPort;
+  /** Takes prompt attachments on the agent's host; without it, attaching is refused. */
+  attachmentHost?: AgentAttachmentsPort;
+  /** Reads an image off this machine's clipboard (Ctrl-V). */
+  clipboardImages?: ClipboardImages;
   /** Temp copies of remote files for the OS opener. */
   localCopies?: LocalCopies;
   /** Defaults to the renderer's OSC 52 writer. */
@@ -425,6 +432,14 @@ interface PromptEdit {
   original: string;
   resolve(text: string): void;
 }
+const NO_ATTACHMENTS: AgentAttachmentsPort = {
+  refusal: () => "Attachments are not available",
+  upload: () => Promise.reject(Error("Attachments are not available")),
+  searchForge: () => Promise.reject(Error("Attachments are not available")),
+};
+const NO_CLIPBOARD_IMAGES: ClipboardImages = {
+  read: async () => ({ kind: "none" }),
+};
 export function App({
   label,
   connection,
@@ -448,6 +463,8 @@ export function App({
   completions,
   directories,
   agentFiles,
+  attachmentHost = NO_ATTACHMENTS,
+  clipboardImages = NO_CLIPBOARD_IMAGES,
   localCopies,
   clipboard,
   systemClipboard,
@@ -483,6 +500,9 @@ export function App({
     createPromptDrafts((text) =>
       measureEditText(text, { widthMethod: renderer.widthMethod }),
     ),
+  );
+  const [attachments] = useState(() =>
+    createPromptAttachments(attachmentHost, clipboardImages),
   );
   useEffect(() => {
     if (!notice) return;
@@ -2304,8 +2324,9 @@ export function App({
         break;
       }
       case "queue.edit":
+      case "prompt.pasteImage":
         if (!timeline) break;
-        // The queued text lands in the prompt, so editing continues there.
+        // What it adds lands in the prompt, so editing continues there.
         if (mode.kind === "palette") returnMode.current = { kind: "insert" };
         else setMode({ kind: "insert" });
         setFocus({ pane: "prompt" });
@@ -2870,6 +2891,20 @@ export function App({
       restorePrompt,
       ...(usesHunk(diffTool) ? { sendReview } : {}),
       refreshProviders: refreshAllProviders,
+      attach:
+        focusedAgent && timeline
+          ? {
+              attachments: attachments.forAgent(focusedAgent.id),
+              cwd: focusedAgent.cwd,
+              base: process.cwd(),
+              home: homedir(),
+              notify: (text: string) => setNotice({ text }),
+              prompt() {
+                returnMode.current = { kind: "insert" };
+                setFocus({ pane: "prompt" });
+              },
+            }
+          : undefined,
       open,
       changeLayout(change: (layout: Layout) => Layout) {
         if (mainOn) refuseMainViewLayoutChange();
@@ -3452,6 +3487,7 @@ export function App({
                                 else controls.current.delete(pane.id);
                               }}
                               drafts={drafts}
+                              attachments={attachments}
                               completions={commandPort}
                               editPrompt={
                                 canEditPrompt

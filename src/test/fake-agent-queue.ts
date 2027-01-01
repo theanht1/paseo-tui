@@ -4,7 +4,7 @@ import type {
   PaseoAgentQueueState,
   PaseoAgentQueueWithdrawResult,
 } from "@getpaseo/client";
-import type { AgentQueuePort } from "../connection/ports.js";
+import type { AgentQueuePort, MessageExtras } from "../connection/ports.js";
 
 /** A user's waiting message whose text is its id. */
 export function queueItem(
@@ -25,6 +25,10 @@ export function queueItem(
 /** A hand-driven AgentQueuePort: requests are only recorded, so tests push the next state. */
 export class FakeAgentQueuePort implements AgentQueuePort {
   enqueued: [agentId: string, text: string][] = [];
+  /** What each enqueued message carried besides its text. */
+  enqueuedExtras: (MessageExtras | undefined)[] = [];
+  /** What a withdrawn message carried. */
+  withdrawnAttachments: PaseoAgentQueueItem["attachments"];
   withdrawn: [agentId: string, id: string][] = [];
   promoted: [agentId: string, id: string, behavior: "steer" | "interrupt"][] =
     [];
@@ -56,8 +60,9 @@ export class FakeAgentQueuePort implements AgentQueuePort {
   failReading(agentId: string, error: unknown) {
     this.observers.get(agentId)?.error(error);
   }
-  async enqueue(agentId: string, text: string) {
+  async enqueue(agentId: string, text: string, extras?: MessageExtras) {
     this.enqueued.push([agentId, text]);
+    this.enqueuedExtras.push(extras);
     await this.answer();
   }
   async withdraw(
@@ -68,7 +73,15 @@ export class FakeAgentQueuePort implements AgentQueuePort {
     await this.answer();
     return this.miss
       ? { withdrawn: false, reason: this.miss }
-      : { withdrawn: true, item: queueItem(id) };
+      : {
+          withdrawn: true,
+          item: queueItem(
+            id,
+            this.withdrawnAttachments && {
+              attachments: this.withdrawnAttachments,
+            },
+          ),
+        };
   }
   async promote(
     agentId: string,

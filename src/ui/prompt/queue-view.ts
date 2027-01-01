@@ -43,9 +43,10 @@ export function queueRows(
   const start = Math.max(0, Math.min(selected - VISIBLE + 1, items.length));
   const rows = items.slice(start, start + VISIBLE).map((item, offset) => {
     const [first = "", ...rest] = describe(item).split("\n");
+    const attached = item.text.trim() ? (item.attachments?.length ?? 0) : 0;
     return {
       id: item.id,
-      label: `⧗ ${start + offset + 1}. ${first}${rest.length ? " …" : ""}`,
+      label: `⧗ ${start + offset + 1}. ${first}${rest.length ? " …" : ""}${attached ? ` · ${attached} attachment${attached === 1 ? "" : "s"}` : ""}`,
       selected: item.id === selectedId,
       sending: item.state === "dispatching",
     };

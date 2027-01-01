@@ -122,6 +122,7 @@ export function workspaceCallout(
 const MUTATING_ACTIONS: ReadonlySet<Action["type"]> = new Set([
   "insert",
   "prompt.edit",
+  "prompt.pasteImage",
   "agent.cycleMode",
   "agent.clear",
   "stop",
@@ -132,6 +133,9 @@ export function mutatesAgent(action: Action): boolean {
 }
 /** Command Center items that change the agent; Fork stays, since it leaves the source as is. */
 const MUTATING_COMMANDS: ReadonlySet<string> = new Set([
+  "attach-file",
+  "attach-forge",
+  "remove-attachment",
   "set-mode",
   "set-model",
   "set-thinking",

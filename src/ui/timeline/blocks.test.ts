@@ -216,3 +216,39 @@ test("splitForkHistory returns only the fork prompt", () => {
   );
   expect(splitForkHistory("no history")).toBeNull();
 });
+
+test("names what a user's message carried, one per line", () => {
+  const images = [
+    {
+      id: "up",
+      fileName: "shot.png",
+      mimeType: "image/png",
+      size: 4,
+      path: "/uploads/shot.png",
+    },
+  ];
+  const sent = (id: string) => (id === "mine" ? ["[#12 Fix login]"] : []);
+  expect(
+    toBlocks(
+      rows(
+        {
+          type: "user_message",
+          text: "look",
+          messageId: "provider",
+          clientMessageId: "mine",
+          images,
+        },
+        { type: "user_message", text: "", messageId: "mine" },
+        { type: "user_message", text: "", messageId: "other" },
+        { type: "user_message", text: "plain" },
+      ),
+      undefined,
+      sent,
+    ).map(blockText),
+  ).toEqual([
+    "look\n[image shot.png]\n[#12 Fix login]",
+    "[#12 Fix login]",
+    "[attachment]",
+    "plain",
+  ]);
+});

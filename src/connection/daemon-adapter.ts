@@ -806,8 +806,10 @@ export function createAgentQueueAdapter(
       deliver();
       return stop;
     },
-    enqueue: (agentId, text) =>
-      agents.ref(agentId).send(text, { activeTurnBehavior: "queue" }),
+    enqueue: (agentId, text, extras) =>
+      agents
+        .ref(agentId)
+        .send(text, { activeTurnBehavior: "queue", ...extras }),
     withdraw: (agentId, id) => agents.ref(agentId).queue.withdraw(id),
     promote: (agentId, id, behavior) =>
       agents.ref(agentId).queue.promote(id, behavior),
