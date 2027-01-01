@@ -1811,7 +1811,8 @@ export function App({
           reopenAgentTab(agent.id);
         },
         (error: unknown) => {
-          closedStack.current = [...closedStack.current, closed];
+          // At the bottom, so that it does not keep the older ones from reopening.
+          closedStack.current = [closed, ...closedStack.current];
           setNotice({
             text: `! Could not reopen ${agentName(agent)}: ${error instanceof Error ? error.message : String(error)}`,
           });
@@ -1841,6 +1842,8 @@ export function App({
             directoryState.hosts?.placements.get(projectId) ?? [],
         }
       : {}),
+    occupied: () => mode.kind !== "normal" || help || preview !== null,
+    undoShortcut: () => shortcut({ type: "workspace.undoArchive" }),
     notify: (text, ms) =>
       setNotice({ text, ...(ms === undefined ? {} : { ms }) }),
     ...(newWorkspaceMemory ? { newWorkspaceMemory } : {}),
@@ -1931,6 +1934,10 @@ export function App({
     [],
   );
   const managementState = useStore(manager);
+  const reading = mode.kind !== "normal" || help || preview !== null;
+  useEffect(() => {
+    if (!reading) manager.showUnread();
+  }, [manager, reading]);
   const operation = operationStatus(managementState);
   /** The agent's workspace, else the active one. */
   function workspaceOf(agentId: string) {

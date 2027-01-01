@@ -663,22 +663,42 @@ export function createMultiHost(
       if (offline.length === owners.length && offline[0])
         reachable(offline[0].host);
       const leftBehind: LeftBehind[] = [];
+      const done: string[] = [];
+      function stopped(reason: string) {
+        return {
+          kind: "stopped" as const,
+          reason: done.length
+            ? `Removed on ${done.join(", ")}; ${reason}`
+            : reason,
+          leftBehind,
+        };
+      }
       for (const { host, project: own } of owners) {
         if (!online(host)) continue;
-        const outcome = await actions(host).removeProject(
-          own,
-          workspaces.filter((workspace) => find(workspace.id) === host),
-          confirmed,
-        );
-        leftBehind.push(...outcome.leftBehind);
-        if (outcome.kind === "blocked") return { kind: "blocked", leftBehind };
+        try {
+          const outcome = await actions(host).removeProject(
+            own,
+            workspaces.filter((workspace) => find(workspace.id) === host),
+            confirmed,
+          );
+          leftBehind.push(...outcome.leftBehind);
+          if (outcome.kind === "stopped")
+            return stopped(
+              owners.length > 1
+                ? `${host.label}: ${outcome.reason}`
+                : outcome.reason,
+            );
+        } catch (error) {
+          if (!done.length) throw error;
+          return stopped(
+            `${host.label}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        done.push(host.label);
       }
       if (offline.length)
-        throw Error(
-          [
-            `${offline.map(({ host }) => host.label).join(", ")} is offline`,
-            ...leftBehind.map(({ path }) => `folder still on disk: ${path}`),
-          ].join("; "),
+        return stopped(
+          `${offline.map(({ host }) => host.label).join(", ")} is offline, its workspaces stay`,
         );
       return { kind: "removed", leftBehind };
     },
@@ -688,8 +708,6 @@ export function createMultiHost(
         const host = known(workspace.id);
         perHost.set(host, [...(perHost.get(host) ?? []), workspace]);
       }
-      const hosts = [...perHost.keys()];
-      if (hosts[0] && !hosts.some(online)) reachable(hosts[0]);
       const found: ArchiveInspection[] = await Promise.all(
         [...perHost].map(async ([host, own]) =>
           online(host)

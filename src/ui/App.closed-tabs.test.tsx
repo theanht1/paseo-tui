@@ -98,6 +98,18 @@ it("a tab that could not be reopened can be tried again", async () => {
   expect(tabs()).toContain("beta");
 });
 
+it("g r goes on to older tabs when one cannot be reopened", async () => {
+  const { history, press, tabs } = await closable();
+  await press("2", "Z", "Q", "y", "2", "Z", "Q", "y");
+  expect(tabs()).toEqual(["alpha"]);
+  history.unarchiveError = Error("offline");
+  await press("g", "r");
+  history.unarchiveError = null;
+  await press("g", "r");
+  await settle();
+  expect(history.unarchived.at(-1)).toBe("beta");
+});
+
 it("Close other tabs asks once and leaves other workspaces alone; g r brings them back in turn", async () => {
   const { app, closed, history, press, tabs } = await closable();
   await press("1", ":", "Close other tabs", "\r");

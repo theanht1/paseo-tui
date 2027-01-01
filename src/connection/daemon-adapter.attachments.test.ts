@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import {
   type AttachmentDaemon,
   createAttachmentAdapter,
-} from "./attachment-adapter.js";
+} from "./daemon-adapter.js";
 
 const MB = 1024 * 1024;
 const ALL = { uploadedImageAttachments: true, forgeSearch: true };

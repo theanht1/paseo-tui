@@ -3,12 +3,12 @@ import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient, parseHostTarget } from "@getpaseo/client/node";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import packageJson from "../../package.json" with { type: "json" };
-import { createAttachmentAdapter } from "./attachment-adapter.js";
 import {
   closeDaemon,
   createAgentFeaturesAdapter,
   createAgentQueueAdapter,
   createAgentToolsAdapter,
+  createAttachmentAdapter,
   createBackgroundWorkAdapter,
   createCompletionAdapter,
   createDaemonAdapter,

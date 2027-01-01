@@ -704,9 +704,13 @@ it("sends project actions to an online host and fails fast when every owner is o
   ).rejects.toThrow("local is offline");
   expect(calls).toEqual([]);
   localStatus.set({ status: "connected" });
-  await expect(
-    multi.management.removeProject(project, [w1, w2], new Set()),
-  ).rejects.toThrow("Build is offline");
+  expect(
+    await multi.management.removeProject(project, [w1, w2], new Set()),
+  ).toEqual({
+    kind: "stopped",
+    reason: "Removed on local; Build is offline, its workspaces stay",
+    leftBehind: [],
+  });
   expect(calls).toEqual(["home.removeProject(p1, w1)"]);
   localStatus.set(DROPPED);
   const offlineProject = project;
@@ -1180,9 +1184,11 @@ it("asks each owner what its workspaces would lose, leaving out an offline host"
     warned: [{ workspace: { id: "w1" } }],
     offline: ["Build"],
   });
-  await expect(multi.management.inspectArchive([w2])).rejects.toThrow(
-    "Build is offline",
-  );
+  expect(await multi.management.inspectArchive([w2])).toEqual({
+    warned: [],
+    unchecked: [],
+    offline: ["Build"],
+  });
 });
 it("undoes an archive on its host after the row is gone and the host reconnected", async () => {
   const { multi, hosts, local, calls } = setup();

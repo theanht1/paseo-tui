@@ -87,6 +87,7 @@ function setup(
     refresh: async () => {},
     opened() {},
     notify: (text) => notices.push(text),
+    undoShortcut: () => "Ctrl-Z",
   }));
   const workspace = (id: string) => {
     const found = rows.find((candidate) => candidate.id === id);
@@ -101,6 +102,9 @@ function setup(
     notices,
     restore: (id: string) => {
       listed = [...listed, workspace(id)];
+    },
+    drop: (id: string) => {
+      listed = listed.filter((listedRow) => listedRow.id !== id);
     },
     async archive(id: string) {
       controller.archiveWorkspace(workspace(id));
@@ -211,35 +215,67 @@ it("keeps the workspace and shows why when the check or the archive fails", asyn
   expect(failed.notices).toEqual([]);
   expect(failed.controller.undoableArchive()).toBeNull();
 });
-it("asks again with the new warnings when the host blocks the archive", async () => {
-  const outcomes: ArchiveOutcome[] = [
-    { kind: "blocked", warnings: [RUNNING] },
-    ARCHIVED,
-  ];
+it("opens no dialog when the host blocks a running archive; archiving again asks", async () => {
   const forced: boolean[] = [];
-  const { controller, archive } = setup(["a"], {
+  let warned: ArchiveInspection["warned"] = [];
+  const { controller, archive, workspace } = setup(["a"], {
+    inspectArchive: async () => ({ ...CLEAR, warned }),
     archiveWorkspace: async (_, { force }) => {
       forced.push(force);
-      return outcomes.shift() ?? ARCHIVED;
+      return force ? ARCHIVED : { kind: "blocked", warnings: [RUNNING] };
     },
   });
   await archive("a");
-  expect(controller.getSnapshot()).toMatchObject({
-    overlay: {
-      kind: "confirm-archive",
-      check: {
-        kind: "warned",
-        reasons: [
-          "1 running agent will be stopped (Undo cannot resume a stopped turn)",
-        ],
-      },
+  expect(controller.getSnapshot()).toEqual({
+    overlay: { kind: "closed" },
+    operation: {
+      kind: "error",
+      message:
+        "“a” changed and was not archived; archive it again to see what would be lost",
     },
-    operation: { kind: "idle" },
   });
   expect(controller.undoableArchive()).toBeNull();
   controller.confirmArchiveWorkspace();
   await controller.settled();
+  expect(forced).toEqual([false]);
+  warned = [{ workspace: workspace("a"), warnings: [RUNNING] }];
+  await archive("a");
+  controller.confirmArchiveWorkspace();
+  await controller.settled();
   expect(forced).toEqual([false, true]);
+});
+it("says a workspace's host is offline instead of archiving", async () => {
+  const { controller, archive, calls } = setup(["a"], {
+    inspectArchive: async () => ({ ...CLEAR, offline: ["Build"] }),
+  });
+  await archive("a");
+  expect(calls).toEqual([]);
+  expect(controller.getSnapshot().operation).toEqual({
+    kind: "error",
+    message: "Build is offline",
+  });
+});
+it("holds a result back until the open wizard closes", async () => {
+  const deleted = gate();
+  const { controller, workspace } = setup(["a"], {
+    archiveWorkspace: async () => {
+      await deleted.passed;
+      return {
+        kind: "archived",
+        leftBehind: { path: "/trees/a", reason: "Busy" },
+      };
+    },
+  });
+  controller.archiveWorkspace(workspace("a"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  controller.addProject();
+  deleted.open();
+  await controller.settled();
+  expect(controller.getSnapshot().overlay).toMatchObject({ kind: "wizard" });
+  controller.close();
+  expect(controller.getSnapshot().overlay).toMatchObject({ kind: "message" });
+  controller.close();
+  expect(controller.getSnapshot().overlay).toEqual({ kind: "closed" });
 });
 it("tells where a folder was left behind and why", async () => {
   const { controller, archive } = setup(["a"], {
@@ -307,6 +343,31 @@ it("shows why an undo failed and keeps it for another try", async () => {
   await controller.undoArchive();
   expect(notices.slice(-1)).toEqual(["Restored “a”"]);
 });
+it("turns to older archives when one cannot be undone", async () => {
+  const { controller, archive, notices } = setup(["a", "b"], {
+    undoArchive: async ({ id }) => {
+      if (id === "b") throw Error("Build is offline");
+    },
+  });
+  await archive("a");
+  await archive("b");
+  await controller.undoArchive();
+  await controller.undoArchive();
+  expect(notices.slice(-1)).toEqual(["Restored “a”"]);
+  expect(controller.undoableArchive()?.id).toBe("b");
+});
+it("can undo an archive the host finished after the connection was lost", async () => {
+  const { controller, archive, calls, drop } = setup(["a"], {
+    archiveWorkspace: async () => {
+      throw Error("Connection lost");
+    },
+  });
+  await archive("a");
+  expect(controller.undoableArchive()).toBeNull();
+  drop("a");
+  await controller.undoArchive();
+  expect(calls).toEqual(["undo a"]);
+});
 it("skips a workspace that came back another way", async () => {
   const { controller, archive, restore, calls } = setup(["a", "b"]);
   await archive("a");
@@ -339,7 +400,8 @@ it("inspects a project's workspaces together and accepts only the losses it list
   const removed: { ids: string[]; confirmed: string[] }[] = [];
   const outcomes: RemoveOutcome[] = [
     {
-      kind: "blocked",
+      kind: "stopped",
+      reason: "b changed and was not archived",
       leftBehind: [{ workspace: row("a"), path: "/trees/a", reason: "Busy" }],
     },
     {
@@ -379,7 +441,17 @@ it("inspects a project's workspaces together and accepts only the losses it list
   });
   first.step.confirm();
   await controller.settled();
-  // Blocked: something changed since the check, so it asks again.
+  // Stopped halfway: it says why and what stayed on disk, and never asks by itself.
+  expect(controller.getSnapshot()).toEqual({
+    overlay: {
+      kind: "message",
+      title: "Project Repo was not fully removed",
+      lines: ["a: its folder is still on disk: /trees/a", "Busy"],
+    },
+    operation: { kind: "error", message: "b changed and was not archived" },
+  });
+  controller.close();
+  controller.removeProject(project);
   const second = removal(controller);
   await second.prepare();
   second.step.confirm();
@@ -395,12 +467,7 @@ it("inspects a project's workspaces together and accepts only the losses it list
   expect(controller.getSnapshot().overlay).toEqual({
     kind: "message",
     title: "Removed project Repo",
-    lines: [
-      "a: its folder is still on disk: /trees/a",
-      "Busy",
-      "b: its folder is still on disk: /trees/b",
-      "Permission denied",
-    ],
+    lines: ["b: its folder is still on disk: /trees/b", "Permission denied"],
   });
   expect(notices).toEqual(["Removed project Repo"]);
 });

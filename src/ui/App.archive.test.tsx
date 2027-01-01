@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { ArchiveOutcome } from "../connection/ports.js";
 import { agents, settle, setup } from "../test/app-harness.js";
 import { agent, NO_PROJECT_ACTIONS } from "../test/fixtures.js";
 import type { AppProps } from "./App.js";
@@ -153,6 +154,56 @@ it("shows the whole path of a folder left behind", async () => {
   app.stdin.write("\r");
   await settle();
   expect(app.lastFrame()).not.toContain("Workspace archived");
+});
+
+/** Archives workspace one, then types in the prompt while the host is still at it. */
+async function typingMeanwhile(outcome: ArchiveOutcome) {
+  const forced: boolean[] = [];
+  let finish = () => {};
+  const answered = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const window = await archiving({
+    archiveWorkspace: async (_, { force }) => {
+      forced.push(force);
+      await answered;
+      return outcome;
+    },
+  });
+  async function press(...keys: string[]) {
+    for (const key of keys) {
+      window.app.stdin.write(key);
+      await settle();
+    }
+  }
+  await press("\r");
+  await window.archive();
+  await press("i", "tr");
+  finish();
+  await settle();
+  await press("y");
+  return { ...window, forced, press };
+}
+it("does not take a typed y for consent when the host blocks an archive", async () => {
+  const { app, forced } = await typingMeanwhile({
+    kind: "blocked",
+    warnings: [{ message: "3 uncommitted files" }],
+  });
+  expect(forced).toEqual([false]);
+  expect(app.lastFrame()).toContain("try");
+  expect(app.lastFrame()).toContain("changed and was not archived");
+});
+it("shows a folder left behind only once the prompt is left", async () => {
+  const { app, press } = await typingMeanwhile({
+    kind: "archived",
+    leftBehind: { path: "/trees/one", reason: "Busy" },
+  });
+  expect(app.lastFrame()).toContain("try");
+  expect(app.lastFrame()).not.toContain("/trees/one");
+  await press("\u001b");
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await settle();
+  expect(app.lastFrame()).toContain("/trees/one");
 });
 
 it("lists what removing a project loses, and scrolls a long list", async () => {

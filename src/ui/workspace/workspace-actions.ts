@@ -59,10 +59,13 @@ export interface LeftBehind {
   path: string;
   reason: string;
 }
-export interface RemoveOutcome {
-  /** `blocked`: something changed after the check, and the project stays. */
-  kind: "removed" | "blocked";
-  leftBehind: readonly LeftBehind[];
+export type RemoveOutcome = (
+  | { kind: "removed" }
+  /** The project stays, on one host at least; workspaces before `reason` are archived. */
+  | { kind: "stopped"; reason: string }
+) & { leftBehind: readonly LeftBehind[] };
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
 }
 export interface ManagementApi {
   createWorkspace(
@@ -318,18 +321,28 @@ export function createWorkspaceActions(
       );
       const leftBehind: LeftBehind[] = [];
       for (const workspace of workspaces) {
-        const outcome = await api.archives.archive(workspace.id, {
-          force: confirmed.has(workspace.id),
-        });
-        if (outcome.kind === "blocked") return { kind: "blocked", leftBehind };
-        if (outcome.kind === "canceled")
-          throw Error(
-            `Archiving ${workspace.title || workspace.name} was undone; the project stays`,
-          );
-        if (outcome.leftBehind)
-          leftBehind.push({ workspace, ...outcome.leftBehind });
+        const name = workspace.title || workspace.name;
+        try {
+          const outcome = await api.archives.archive(workspace.id, {
+            force: confirmed.has(workspace.id),
+          });
+          if (outcome.kind === "blocked")
+            throw Error(
+              `${name} changed and was not archived; remove the project again to see what would be lost`,
+            );
+          if (outcome.kind === "canceled")
+            throw Error(`Archiving ${name} was undone; the project stays`);
+          if (outcome.leftBehind)
+            leftBehind.push({ workspace, ...outcome.leftBehind });
+        } catch (error) {
+          return { kind: "stopped", reason: errorMessage(error), leftBehind };
+        }
       }
-      await remove(project.projectId);
+      try {
+        await remove(project.projectId);
+      } catch (error) {
+        return { kind: "stopped", reason: errorMessage(error), leftBehind };
+      }
       return { kind: "removed", leftBehind };
     },
     /** Judges the workspaces together: a shared worktree goes only with its last one. */

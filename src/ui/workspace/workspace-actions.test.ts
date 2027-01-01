@@ -619,14 +619,45 @@ it("keeps the project when one of its archives is blocked or undone", async () =
       ...NO_TRANSFER_API.archives,
       archive: async () => ({ kind: "blocked", warnings: [] }),
     }),
-  ).toEqual({ kind: "blocked", leftBehind: [] });
-  await expect(
-    removal({
+  ).toEqual({
+    kind: "stopped",
+    reason:
+      "Worktree changed and was not archived; remove the project again to see what would be lost",
+    leftBehind: [],
+  });
+  expect(
+    await removal({
       ...NO_TRANSFER_API.archives,
       archive: async () => ({ kind: "canceled" }),
     }),
-  ).rejects.toThrow("Archiving Worktree was undone; the project stays");
+  ).toEqual({
+    kind: "stopped",
+    reason: "Archiving Worktree was undone; the project stays",
+    leftBehind: [],
+  });
   expect(removed).toEqual([]);
+});
+it("still tells of a folder left behind when a later archive fails", async () => {
+  const other = { ...workspace, id: "x" };
+  const leftBehind = { path: "/trees/w", reason: "Busy" };
+  const removal = createWorkspaceActions(
+    apiWith({
+      projects: { ...NO_PROJECTS, remove: async () => {} },
+      archives: {
+        ...NO_TRANSFER_API.archives,
+        archive: async (id) => {
+          if (id === "x") throw Error("Teardown failed");
+          return { kind: "archived", leftBehind };
+        },
+      },
+    }),
+    ALL,
+  ).removeProject(project, [workspace, other], new Set());
+  expect(await removal).toEqual({
+    kind: "stopped",
+    reason: "Teardown failed",
+    leftBehind: [{ workspace, ...leftBehind }],
+  });
 });
 it("inspects the set at once and keeps only what would lose something", async () => {
   const asked: (readonly string[])[] = [];

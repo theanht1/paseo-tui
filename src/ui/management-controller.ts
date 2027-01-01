@@ -101,6 +101,10 @@ export interface ManagementContext {
   hosts?: HostsPort;
   /** Where a (merged) project lives, one entry per host; absent with a single daemon. */
   placements?(projectId: string): readonly ProjectPlacement[];
+  /** Whether the user is typing or reading elsewhere, so that no dialog may open by itself. */
+  occupied?(): boolean;
+  /** The undo archive key's label; null when it has none. */
+  undoShortcut?(): string | null;
   /** A short confirmation in the status bar, for `ms` when given. */
   notify?(text: string, ms?: number): void;
   /** The last New workspace's project and provider, offered first next time. */
@@ -167,12 +171,27 @@ export function createManagementController(context: () => ManagementContext) {
   }
   function close() {
     publish({ ...snapshot, overlay: { kind: "closed" } });
+    showUnread();
   }
   function wizard(title: string, step: CommandStep) {
     publish({ ...snapshot, overlay: { kind: "wizard", title, step } });
   }
+  /** Results to read that wait until nothing else has the keyboard. */
+  let unread: readonly Extract<ManagementOverlay, { kind: "message" }>[] = [];
+  function showUnread() {
+    const [overlay, ...rest] = unread;
+    if (
+      !overlay ||
+      snapshot.overlay.kind !== "closed" ||
+      context().occupied?.()
+    )
+      return;
+    unread = rest;
+    publish({ ...snapshot, overlay });
+  }
   function message(title: string, lines: readonly string[]) {
-    publish({ ...snapshot, overlay: { kind: "message", title, lines } });
+    unread = [...unread, { kind: "message", title, lines }];
+    showUnread();
   }
   function actions() {
     const port = context().actions;
@@ -653,11 +672,7 @@ export function createManagementController(context: () => ManagementContext) {
       reason,
     ]);
   }
-  /** `left` are folders an attempt that the host blocked halfway left on disk. */
-  function removeStep(
-    project: PaseoProject,
-    left: readonly LeftBehind[] = [],
-  ): CommandStep {
+  function removeStep(project: PaseoProject): CommandStep {
     const workspaces = context().workspaces.filter(
       (workspace) => workspace.projectId === project.projectId,
     );
@@ -683,7 +698,6 @@ export function createManagementController(context: () => ManagementContext) {
                 ]
               : []),
             ...offline.map((host) => `${host} is offline: its workspaces stay`),
-            ...leftBehindLines(left, true),
           ],
         };
       },
@@ -695,17 +709,17 @@ export function createManagementController(context: () => ManagementContext) {
             confirmed,
           );
           await context().refresh();
-          const leftBehind = [...left, ...outcome.leftBehind];
-          if (outcome.kind === "blocked") {
-            wizard("Remove project", removeStep(project, leftBehind));
-            return;
-          }
-          notify(`Removed project ${projectName(project)}`);
-          if (leftBehind.length)
+          const name = projectName(project);
+          const removed = outcome.kind === "removed";
+          if (outcome.leftBehind.length)
             message(
-              `Removed project ${projectName(project)}`,
-              leftBehindLines(leftBehind, true),
+              removed
+                ? `Removed project ${name}`
+                : `Project ${name} was not fully removed`,
+              leftBehindLines(outcome.leftBehind, true),
             );
+          if (!removed) throw Error(outcome.reason);
+          notify(`Removed project ${name}`);
         });
       },
     };
@@ -1072,12 +1086,27 @@ export function createManagementController(context: () => ManagementContext) {
     publish({ overlay: checking, operation: { kind: "idle" } });
     const canceled = () => snapshot.overlay !== checking;
     pending = Promise.resolve()
-      .then(() => actions().inspectArchive([workspace]))
+      .then(async () => {
+        const found = await actions().inspectArchive([workspace]);
+        if (found.offline.length)
+          throw Error(`${found.offline.join(", ")} is offline`);
+        return found;
+      })
       .then(
         ({ warned, unchecked }) => {
           if (canceled()) return;
           const found = warned[0];
-          if (found) confirmLosses(workspace, archiveReasons(found.warnings));
+          if (found)
+            publish({
+              ...snapshot,
+              overlay: {
+                ...checking,
+                check: {
+                  kind: "warned",
+                  reasons: archiveReasons(found.warnings),
+                },
+              },
+            });
           else if (unchecked.length)
             publish({
               ...snapshot,
@@ -1097,16 +1126,6 @@ export function createManagementController(context: () => ManagementContext) {
         },
       );
   }
-  function confirmLosses(workspace: WorkspaceRow, reasons: readonly string[]) {
-    publish({
-      ...snapshot,
-      overlay: {
-        kind: "confirm-archive",
-        workspace,
-        check: { kind: "warned", reasons },
-      },
-    });
-  }
   function confirmArchiveWorkspace() {
     if (snapshot.overlay.kind !== "confirm-archive") return;
     const { workspace, check } = snapshot.overlay;
@@ -1117,35 +1136,42 @@ export function createManagementController(context: () => ManagementContext) {
     const { id } = workspace;
     const name = `“${workspaceName(workspace)}”`;
     const undoable = actions().canUndoArchive(workspace);
-    run(`Archiving ${name}…${undoable ? " Ctrl-Z to undo" : ""}`, async () => {
-      if (undoable) undo.started(workspace);
-      const outcome = await actions()
-        .archiveWorkspace(workspace, { force })
-        .catch((error: unknown) => {
-          // The undo stopped it, and says itself how that went.
-          if (undo.isUndoing(id)) return { kind: "canceled" as const };
+    const undoKey = (undoable && context().undoShortcut?.()) || null;
+    run(
+      `Archiving ${name}…${undoKey ? ` ${undoKey} to undo` : ""}`,
+      async () => {
+        if (undoable) undo.started(workspace);
+        const outcome = await actions()
+          .archiveWorkspace(workspace, { force })
+          .catch((error: unknown) => {
+            // The undo stopped it, and says itself how that went.
+            if (undo.isUndoing(id)) return { kind: "canceled" as const };
+            // A lost connection fails too, and the host may still finish the archive.
+            undo.settled(id);
+            throw error;
+          });
+        if (outcome.kind === "blocked") {
           undo.forget(id);
-          throw error;
-        });
-      if (outcome.kind === "blocked") {
-        undo.forget(id);
-        confirmLosses(workspace, archiveReasons(outcome.warnings));
-        return;
-      }
-      undo.settled(id);
-      await context().refresh();
-      if (outcome.kind === "canceled") return;
-      if (!undo.isUndoing(id))
-        notify(
-          `Archived ${name}${undoable ? " · Ctrl-Z to undo" : ""}`,
-          UNDO_NOTICE_MS,
-        );
-      if (outcome.leftBehind)
-        message(
-          "Workspace archived",
-          leftBehindLines([{ workspace, ...outcome.leftBehind }], false),
-        );
-    });
+          // No dialog: the user has moved on, and would answer it by typing.
+          throw Error(
+            `${name} changed and was not archived; archive it again to see what would be lost`,
+          );
+        }
+        undo.settled(id);
+        await context().refresh();
+        if (outcome.kind === "canceled") return;
+        if (!undo.isUndoing(id))
+          notify(
+            `Archived ${name}${undoKey ? ` · ${undoKey} to undo` : ""}`,
+            UNDO_NOTICE_MS,
+          );
+        if (outcome.leftBehind)
+          message(
+            "Workspace archived",
+            leftBehindLines([{ workspace, ...outcome.leftBehind }], false),
+          );
+      },
+    );
     return pending;
   }
   /** Restores the workspace archived last, even while its archive is still running. */
@@ -1471,6 +1497,8 @@ export function createManagementController(context: () => ManagementContext) {
     archiveWorkspace,
     transferWorkspace,
     confirmArchiveWorkspace,
+    /** Opens a result that had to wait, once the user is free to read it. */
+    showUnread,
     undoableArchive: undo.next,
     undoArchive,
     confirmCloseTab,
