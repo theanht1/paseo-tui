@@ -41,9 +41,11 @@ describe("hostClientConfig", () => {
       password: "secret",
     });
   });
-  it("keeps the client's bounded history pages and takes archived subagents", () => {
+  it("keeps bounded history pages and takes archived subagents, archive warnings and No project workspaces", () => {
     expect(hostClientConfig(plan).capabilities).toEqual({
       provider_subagent_archive: true,
+      workspace_archive_warnings: true,
+      projectless_workspaces: true,
     });
   });
 });

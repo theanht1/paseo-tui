@@ -56,7 +56,9 @@ async function worktree(config: object) {
     base: "main",
     branch: `runtime-${Date.now().toString(36)}`,
   });
-  cleanups.push(() => session.management.archiveWorkspace(workspace));
+  cleanups.push(async () => {
+    await session.management.archiveWorkspace(workspace, { force: true });
+  });
   return { connection, workspace };
 }
 

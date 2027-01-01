@@ -158,5 +158,12 @@ it("removes archived workspaces immediately, even while an older fetch is pendin
     "branch",
   ]);
   expect(store.getSnapshot().terminals.map((row) => row.id)).toEqual(["shell"]);
+  // An archive this client made hides the row before the daemon's own update.
+  store.drop("branch");
+  expect(store.getSnapshot().workspaces).toEqual([]);
+  await store.load();
+  expect(store.getSnapshot().workspaces.map((row) => row.id)).toEqual([
+    "branch",
+  ]);
   await store.close();
 });

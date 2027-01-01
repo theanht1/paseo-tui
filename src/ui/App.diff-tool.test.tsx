@@ -40,7 +40,6 @@ it("opens the diff tool in a workspace tab with gd, refocuses it, and returns wh
     },
     renameWorkspace: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
   const handle = (id: string) => ({
@@ -162,7 +161,6 @@ it("closes the tab as soon as the tool's process exits, before the directory cat
       },
       renameWorkspace: async () => {},
       closeTab: async () => {},
-      archiveWorkspace: async () => {},
       renameTab: async () => {},
     },
     undefined,
@@ -250,7 +248,6 @@ async function terminalSetup(kitty = false) {
       },
       renameWorkspace: async () => {},
       closeTab: async () => {},
-      archiveWorkspace: async () => {},
       renameTab: async () => {},
     },
     undefined,

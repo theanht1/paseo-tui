@@ -6,11 +6,12 @@ import type {
   createManagementController,
   ManagementOverlay,
 } from "../management-controller.js";
+import { ArchiveDialog } from "../workspace/ArchiveDialog.js";
 import { CloseTabConfirm } from "../workspace/CloseTabConfirm.js";
 import type { WorkspaceRow, WorkspaceTab } from "../workspace/workspaces.js";
-import { ConfirmDialog } from "./ConfirmDialog.js";
 import { ContextMenu } from "./ContextMenu.js";
 import { menuItems } from "./context-menu-items.js";
+import { MessageDialog } from "./MessageDialog.js";
 
 type ManagementController = ReturnType<typeof createManagementController>;
 /** The dialog, menu, or wizard the management controller has open. */
@@ -56,12 +57,19 @@ export function ManagementOverlayView({
       );
     case "confirm-archive":
       return (
-        <ConfirmDialog
-          id="archive-workspace"
-          title="Archive workspace?"
-          message={`Archive workspace “${overlay.workspace.title || overlay.workspace.name}”? Its tabs close.`}
+        <ArchiveDialog
+          workspace={overlay.workspace}
+          check={overlay.check}
           onConfirm={manager.confirmArchiveWorkspace}
           onCancel={manager.close}
+        />
+      );
+    case "message":
+      return (
+        <MessageDialog
+          title={overlay.title}
+          lines={overlay.lines}
+          onClose={manager.close}
         />
       );
     case "menu": {

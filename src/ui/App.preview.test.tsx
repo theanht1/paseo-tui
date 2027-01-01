@@ -126,7 +126,6 @@ describe("previewing markdown files", () => {
       },
       renameWorkspace: async () => {},
       closeTab: async () => {},
-      archiveWorkspace: async () => {},
       renameTab: async () => {},
     };
     const result = await setup(

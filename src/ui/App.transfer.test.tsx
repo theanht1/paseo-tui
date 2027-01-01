@@ -41,7 +41,6 @@ it("Transfer agents recreates the current agent in this workspace on a newly cho
     },
     renameWorkspace: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
   const { app } = await setup(

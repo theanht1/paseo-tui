@@ -41,7 +41,7 @@ const tree = [
 ];
 const ids = (projects: ReturnType<typeof filterProjects>) =>
   projects.map((node) => [
-    node.project.projectId,
+    node.project?.projectId,
     node.workspaces.map((w) => w.id),
   ]);
 

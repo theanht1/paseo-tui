@@ -68,7 +68,6 @@ function management(added: string[]): NonNullable<AppProps["management"]> {
     },
     renameWorkspace: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
 }

@@ -172,6 +172,11 @@ export const NO_TRANSFER_API = {
   },
   forkContext: null,
   files: null,
+  archives: {
+    archive: async () => ({ kind: "archived" as const, leftBehind: null }),
+    inspect: null,
+    undo: null,
+  },
 };
 export const NO_PROJECT_ACTIONS = {
   checkout: (): never => {
@@ -196,5 +201,18 @@ export const NO_PROJECT_ACTIONS = {
   },
   removeProject: async (): Promise<never> => {
     throw Error("Unexpected removeProject");
+  },
+  inspectArchive: async () => ({ warned: [], unchecked: [], offline: [] }),
+  archiveWorkspace: async () => ({
+    kind: "archived" as const,
+    leftBehind: null,
+  }),
+  canUndoArchive: () => false,
+  undoArchive: async (): Promise<never> => {
+    throw Error("Unexpected undoArchive");
+  },
+  supportsNoProject: () => false,
+  createProjectlessWorkspace: async (): Promise<never> => {
+    throw Error("Unexpected createProjectlessWorkspace");
   },
 };

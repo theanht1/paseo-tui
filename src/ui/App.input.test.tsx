@@ -49,7 +49,6 @@ describe("Ctrl-C in text inputs", () => {
       renameWorkspace: async () => {},
       renameTab: async () => {},
       closeTab: async () => {},
-      archiveWorkspace: async () => {},
     };
     const { app } = await setup(
       agents,

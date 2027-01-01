@@ -9,7 +9,7 @@ import {
   scrollbarOptions,
   ThemeContext,
 } from "../render/theme.js";
-import type { WorkspaceRow } from "../workspace/workspaces.js";
+import { projectKey, type WorkspaceRow } from "../workspace/workspaces.js";
 import type { Indicator } from "./attention.js";
 import type { SidebarSection } from "./sidebar-sections.js";
 import { StatusGlyph } from "./WorkingIndicator.js";
@@ -22,7 +22,8 @@ export interface AgentListProps {
   selectedId: string | null;
   openId: string | null;
   onSelect(workspace: WorkspaceRow): void;
-  onCreate?(project: PaseoProject): void;
+  /** Null creates a workspace with no project. */
+  onCreate?(project: PaseoProject | null): void;
   onContext?(workspace: WorkspaceRow, x: number, y: number): void;
   /** Jump numbers shown while the jump modifier is held (Cmd on macOS, Alt elsewhere). */
   positions?: ReadonlyMap<string, number>;
@@ -86,12 +87,14 @@ export function AgentList({
                   fg={foregroundProp(theme.accent)}
                 >
                   <strong>
-                    {section.project.projectCustomName ||
-                      section.project.projectDisplayName}
+                    {section.project
+                      ? section.project.projectCustomName ||
+                        section.project.projectDisplayName
+                      : "No project"}
                   </strong>
                 </text>
                 <text
-                  id={`project-add:${section.project.projectId}`}
+                  id={`project-add:${projectKey(section.project)}`}
                   width={3}
                   flexShrink={0}
                   fg={foregroundProp(theme.accent)}

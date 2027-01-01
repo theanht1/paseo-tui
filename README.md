@@ -100,8 +100,14 @@ One window can show several Paseo daemons. `--host` (or the local daemon) is the
 - An offline host's workspaces stay in the sidebar, dimmed and tagged `offline`. Its agent and terminal panes show `host offline, reconnecting…` and resume when it reconnects; actions on it fail at once with `<name> is offline`. While the first host is offline, usage meters and schedules show as unavailable.
 - Hosts reconnect on their own: a dropped connection is retried by the Paseo client; a host that failed to connect at startup, or whose client gave up, is retried after 5 s, 10 s, 30 s, then every 60 s.
 - Saved hosts live in `$XDG_CONFIG_HOME/paseo-tui/hosts.json` (else `~/.config/paseo-tui/hosts.json`). Passwords are stored there in plain text, in a file readable only by you (mode `0600`). A `?password=` typed into an address is moved out of the address so it is never shown or logged.
-- **Add project…** picks a host and finds a directory on it. **Remove project…** archives the project's workspaces and deletes their worktrees, after you confirm.
-- **New workspace…** picks a project, then a host when the project is on several, then Local or Worktree (a new git worktree from a base branch). The project, host, provider, and (for the same provider) model and thinking level of the last workspace created are listed first and marked "last used"; they are saved in `$XDG_STATE_HOME/paseo-tui/new-workspace.json` (else `~/.local/state/paseo-tui/new-workspace.json`).
+- **Add project…** picks a host and finds a directory on it. **Remove project…** archives the project's workspaces and deletes their worktrees, after you confirm; the question lists what each workspace would lose (`↑` / `↓` scroll it).
+- **New workspace…** picks a project, then a host when the project is on several, then Local or Worktree (a new git worktree from a base branch). **No project** makes a workspace in a new folder the host creates, straight to its first agent (or its host first, when several can); it needs a host with `projectlessWorkspaces` (Paseo 0.22). These workspaces sit in one **No project** group at the end of the sidebar, for all hosts, whose `+` makes another. The project, host, provider, and (for the same provider) model and thinking level of the last workspace created are listed first and marked "last used"; they are saved in `$XDG_STATE_HOME/paseo-tui/new-workspace.json` (else `~/.local/state/paseo-tui/new-workspace.json`).
+
+### Archiving and undo
+
+**Archive workspace** asks the workspace's host what would be lost. When nothing would be, it archives at once. Otherwise it lists every reason, such as running agents that stop, or uncommitted files and the contents of a No project folder that are permanently deleted, and `y` archives anyway. If something changes between the check and the archive, the host refuses and you are asked again. A host without `workspaceArchiveWarnings` (before Paseo 0.22) cannot say, so it always asks. The workspace stays in the sidebar until the host has archived it; a failure shows in the status line, and a worktree folder the host could not delete is shown with its path and the reason.
+
+`Ctrl-Z` in normal mode, or **Undo archive** in the Command Center, brings back the last workspace archived from this window, on its host and with its agents; press it again to go further back. It also works while the archive is still running. Files an archive deleted and turns it stopped do not come back. Workspaces archived by **Remove project…** are not part of it. It needs a host with `workspaceArchiveUndo`.
 
 ## Development
 
@@ -178,6 +184,7 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | Normal pane                | `t`                                        | Jump to a prompt in this session                   |
 | Normal pane                | `F`                                        | Open a file (preview or editor) or link by hint    |
 | Normal pane                | `u`                                        | Unarchive agent, restoring its archived workspace  |
+| Normal                     | `Ctrl-Z`                                   | Undo the last workspace archive                    |
 | Normal pane                | `C`                                        | Clear session (confirm; agents with `/clear`)      |
 | Normal or insert           | `Alt-1`–`Alt-9`                            | Open workspace by sidebar position                 |
 | Sidebar                    | `j` / `↓`                                  | Next agent                                         |

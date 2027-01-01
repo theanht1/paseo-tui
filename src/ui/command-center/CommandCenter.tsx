@@ -158,19 +158,24 @@ export function CommandCenter({
   }, [step]);
   const [question, setQuestion] = useState<
     | { kind: "loading" }
-    | { kind: "ready"; text: string | null }
+    | { kind: "ready"; text: string | null; details: readonly string[] }
     | { kind: "error"; message: string }
-  >({ kind: "ready", text: null });
+  >({ kind: "ready", text: null, details: [] });
   useEffect(() => {
     if (step?.kind !== "confirm" || !step.prepare) {
-      setQuestion({ kind: "ready", text: null });
+      setQuestion({ kind: "ready", text: null, details: [] });
       return;
     }
     let active = true;
     setQuestion({ kind: "loading" });
     step.prepare().then(
-      (text) => {
-        if (active) setQuestion({ kind: "ready", text });
+      (prepared) => {
+        if (!active) return;
+        setQuestion(
+          typeof prepared === "string"
+            ? { kind: "ready", text: prepared, details: [] }
+            : { kind: "ready", ...prepared },
+        );
       },
       (error: unknown) => {
         if (active)
@@ -184,6 +189,10 @@ export function CommandCenter({
       active = false;
     };
   }, [step]);
+  const details =
+    step?.kind === "confirm" && question.kind === "ready"
+      ? question.details
+      : [];
   const listed = step?.kind === "choice" || step?.kind === "search";
   const candidates = step
     ? listed && choices.kind === "ready"
@@ -360,6 +369,10 @@ export function CommandCenter({
       else return false;
       return true;
     }
+    if (step?.kind === "confirm" && target !== null && details.length) {
+      change("", Math.max(0, Math.min(details.length - 1, target)));
+      return true;
+    }
     if (step?.kind === "confirm") {
       if (!["y", "n", "escape"].includes(stroke.name)) return false;
       if (stroke.name === "y") {
@@ -430,7 +443,7 @@ export function CommandCenter({
                 ? "Loading…"
                 : question.kind === "error"
                   ? `! ${question.message} · n/Esc back`
-                  : `${question.text ?? "Confirm"} · y confirm · n/Esc back`}
+                  : `${question.text ?? "Confirm"} · y confirm · n/Esc back${details.length > 1 ? " · ↑↓ scroll" : ""}`}
             </text>
           </box>
         ) : step?.kind === "readOnly" ? null : secret ? (
@@ -467,6 +480,11 @@ export function CommandCenter({
             onInput={setInput}
           />
         )}
+        {details.slice(selected).map((line) => (
+          <text key={line} fg={foregroundProp(theme.error)}>
+            {line}
+          </text>
+        ))}
         {step?.kind === "readOnly"
           ? readOnlyLines
               .map((line, at) => ({ line, id: `line:${at}` }))

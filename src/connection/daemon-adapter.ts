@@ -49,6 +49,7 @@ import type {
   TimelineCursor,
   UsagePort,
   UsageReportEntry,
+  WorkspaceArchivePort,
   WorkspaceLabelCursor,
   WorkspaceLabelDefinition,
   WorkspaceLabelEdit,
@@ -296,6 +297,7 @@ export function createManagementAdapter(
       thinking: features?.agentThinkingUpdate === true,
       workspace: features?.workspaceMultiplicity === true,
       terminal: features?.workspaceTerminals === true,
+      projectless: features?.projectlessWorkspaces === true,
     },
     async renameTerminal(id: string, title: string) {
       if (features?.workspaceTerminals !== true)
@@ -964,6 +966,58 @@ export function createWorkspacePinAdapter(
     async setPinned(id, pinned) {
       await daemon.setWorkspacePinned(id, pinned);
     },
+  };
+}
+
+export interface WorkspaceArchiveDaemon
+  extends Pick<
+    HostClient,
+    "archiveWorkspace" | "inspectWorkspaceArchive" | "undoWorkspaceArchive"
+  > {
+  getLastServerInfoMessage(): {
+    features?: {
+      workspaceArchiveWarnings?: boolean;
+      workspaceArchiveUndo?: boolean;
+    };
+  } | null;
+}
+export function createWorkspaceArchiveAdapter(
+  daemon: WorkspaceArchiveDaemon,
+): WorkspaceArchivePort {
+  const features = daemon.getLastServerInfoMessage()?.features;
+  return {
+    async archive(id, { force }) {
+      const result = await daemon.archiveWorkspace(id, undefined, { force });
+      // `error` is set for canceled and blocked archives too.
+      if (result.canceled) return { kind: "canceled" };
+      if (!result.archivedAt && result.warnings?.length)
+        return { kind: "blocked", warnings: result.warnings };
+      if (result.error || !result.archivedAt)
+        throw Error(result.error ?? "The host did not archive the workspace");
+      return {
+        kind: "archived",
+        leftBehind: result.directoryLeftBehind ?? null,
+      };
+    },
+    inspect:
+      features?.workspaceArchiveWarnings === true
+        ? async (ids) => {
+            const { results, error } =
+              await daemon.inspectWorkspaceArchive(ids);
+            const failed = error ?? results.find((row) => row.error)?.error;
+            if (failed) throw Error(failed);
+            const warnings = new Map(
+              results.map((row) => [row.workspaceId, row.warnings]),
+            );
+            if (!ids.every((id) => warnings.has(id)))
+              throw Error("The host did not check every workspace");
+            return warnings;
+          }
+        : null,
+    undo:
+      features?.workspaceArchiveUndo === true
+        ? (id) => daemon.undoWorkspaceArchive(id)
+        : null,
   };
 }
 

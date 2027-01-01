@@ -49,9 +49,13 @@ import type { AgentTools, HostTools } from "./ui/agent/agent-tools.js";
 import { mergeHosts } from "./ui/hosts/merge.js";
 import type { ScheduleHosts } from "./ui/schedules/schedule-deps.js";
 import type { ExternalStore } from "./ui/use-store.js";
-import type { WorkspaceActions } from "./ui/workspace/workspace-actions.js";
+import type {
+  ArchiveInspection,
+  LeftBehind,
+  WorkspaceActions,
+} from "./ui/workspace/workspace-actions.js";
 import type { DirectorySnapshot } from "./ui/workspace/workspace-directory.js";
-import type { WorkspaceTab } from "./ui/workspace/workspaces.js";
+import type { WorkspaceRow, WorkspaceTab } from "./ui/workspace/workspaces.js";
 import {
   serviceUrl,
   type WorkspaceScripts,
@@ -568,6 +572,13 @@ export function createMultiHost(
     },
   };
   const actions = (host: Host) => host.live.session.management;
+  /** The host each workspace was archived on: its row is gone when Undo needs it. */
+  const archivedOn = new Map<string, string>();
+  function archiveOwner(workspaceId: string): Host {
+    const id = archivedOn.get(workspaceId);
+    const host = list().find((candidate) => candidate.id === id);
+    return host ?? known(workspaceId);
+  }
   const startup = {
     status: combineStores({
       sources: hosts,
@@ -646,24 +657,71 @@ export function createMultiHost(
     closeTab: async (tab) => actions(tabOwner(tab)).closeTab(tab),
     directories: async (query) => actions(current()).directories(query),
     addProject: async (cwd) => actions(current()).addProject(cwd),
-    async removeProject(project, workspaces) {
+    async removeProject(project, workspaces, confirmed) {
       const owners = projectOwners(project.projectId);
       const offline = owners.filter(({ host }) => !online(host));
       if (offline.length === owners.length && offline[0])
         reachable(offline[0].host);
-      for (const { host, project: own } of owners)
-        if (online(host))
-          await actions(host).removeProject(
-            own,
-            workspaces.filter((workspace) => find(workspace.id) === host),
-          );
+      const leftBehind: LeftBehind[] = [];
+      for (const { host, project: own } of owners) {
+        if (!online(host)) continue;
+        const outcome = await actions(host).removeProject(
+          own,
+          workspaces.filter((workspace) => find(workspace.id) === host),
+          confirmed,
+        );
+        leftBehind.push(...outcome.leftBehind);
+        if (outcome.kind === "blocked") return { kind: "blocked", leftBehind };
+      }
       if (offline.length)
         throw Error(
-          `${offline.map(({ host }) => host.label).join(", ")} is offline`,
+          [
+            `${offline.map(({ host }) => host.label).join(", ")} is offline`,
+            ...leftBehind.map(({ path }) => `folder still on disk: ${path}`),
+          ].join("; "),
         );
+      return { kind: "removed", leftBehind };
     },
-    archiveWorkspace: async (workspace) =>
-      actions(owner(workspace.id)).archiveWorkspace(workspace),
+    async inspectArchive(workspaces) {
+      const perHost = new Map<Host, WorkspaceRow[]>();
+      for (const workspace of workspaces) {
+        const host = known(workspace.id);
+        perHost.set(host, [...(perHost.get(host) ?? []), workspace]);
+      }
+      const hosts = [...perHost.keys()];
+      if (hosts[0] && !hosts.some(online)) reachable(hosts[0]);
+      const found: ArchiveInspection[] = await Promise.all(
+        [...perHost].map(async ([host, own]) =>
+          online(host)
+            ? actions(host).inspectArchive(own)
+            : { warned: [], unchecked: [], offline: [host.label] },
+        ),
+      );
+      return {
+        warned: found.flatMap(({ warned }) => warned),
+        unchecked: found.flatMap(({ unchecked }) => unchecked),
+        offline: found.flatMap(({ offline }) => offline),
+      };
+    },
+    async archiveWorkspace(workspace, options) {
+      const host = owner(workspace.id);
+      archivedOn.set(workspace.id, host.id);
+      return actions(host).archiveWorkspace(workspace, options);
+    },
+    canUndoArchive(workspace) {
+      const host = find(workspace.id);
+      return host !== null && actions(host).canUndoArchive(workspace);
+    },
+    undoArchive: async (workspace) =>
+      actions(reachable(archiveOwner(workspace.id))).undoArchive(workspace),
+    supportsNoProject: () => actions(current()).supportsNoProject(),
+    async createProjectlessWorkspace(input) {
+      const host = current();
+      const result = await actions(host).createProjectlessWorkspace(input);
+      owned(host, result.workspace);
+      if (result.agent) owned(host, result.agent);
+      return result;
+    },
     checkout: (workspace) => actions(owner(workspace.id)).checkout(workspace),
     hostId: (workspace) => owner(workspace.id).id,
     forkChat: async (agent) => actions(owner(agent.id)).forkChat(agent),

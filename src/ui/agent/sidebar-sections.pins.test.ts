@@ -128,13 +128,42 @@ it("moving a pinned workspace stores the displayed pinned order", () => {
 });
 
 it("a project tree of pinned rows still lists the project", () => {
-  const tree = projectTree(
-    [project("api", []).project],
-    [row("a1", "api", "2026-11-01T00:00:00Z")],
-  );
+  const api = {
+    projectId: "api",
+    projectDisplayName: "api",
+    projectRootPath: "/api",
+    projectKind: "git" as const,
+  };
+  const tree = projectTree([api], [row("a1", "api", "2026-11-01T00:00:00Z")]);
   expect(shape(sidebarSections(tree, new Map(), "project"))).toEqual([
     ["pinned", ["a1"]],
     ["project:api", []],
+  ]);
+});
+
+it("lists No project last in project grouping, without its pinned workspaces", () => {
+  const loose = (id: string, pinnedAt: string | null = null) => ({
+    ...row(id, "", pinnedAt),
+    projectId: null,
+    projectRootPath: null,
+  });
+  const pinned = loose("l2", "2026-11-09T00:00:00Z");
+  const tree = [
+    project("api", [row("a1", "api")]),
+    { project: null, workspaces: [loose("l1"), pinned] },
+  ];
+  expect(shape(sidebarSections(tree, new Map(), "project"))).toEqual([
+    ["pinned", ["l2"]],
+    ["project:api", ["a1"]],
+    ["project:no-project", ["l1"]],
+  ]);
+  expect(shape(sidebarSections(tree, new Map(), "status"))).toEqual([
+    ["pinned", ["l2"]],
+    ["status:done", ["a1", "l1"]],
+  ]);
+  const onlyPinned = [{ project: null, workspaces: [pinned] }];
+  expect(shape(sidebarSections(onlyPinned, new Map(), "project"))).toEqual([
+    ["pinned", ["l2"]],
   ]);
 });
 

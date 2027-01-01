@@ -373,6 +373,11 @@ it("archives the open workspace from the Command Center after confirming", async
   const archived: string[] = [];
   const { app } = await setup(agents, 24, false, {}, undefined, undefined, {
     ...NO_PROJECT_ACTIONS,
+    inspectArchive: async (workspaces) => ({
+      warned: [],
+      unchecked: workspaces,
+      offline: [],
+    }),
     baseBranches: async () => ({ branches: [], defaultBranch: null }),
     createWorkspace: async () => {
       throw Error("Unexpected");
@@ -388,6 +393,7 @@ it("archives the open workspace from the Command Center after confirming", async
     closeTab: async () => {},
     archiveWorkspace: async (workspace) => {
       archived.push(workspace.id);
+      return { kind: "archived", leftBehind: null };
     },
     renameTab: async () => {},
   });

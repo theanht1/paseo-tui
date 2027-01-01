@@ -377,7 +377,6 @@ it("unarchives a session whose live tab was closed earlier in this run", async (
     renameWorkspace: async () => {},
     renameTab: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
   };
   const { app, test, agentsPort } = await setup(
     agents,

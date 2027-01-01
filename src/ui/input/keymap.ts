@@ -57,6 +57,8 @@ export type Action =
         | "heartbeats.open"
         | "workspace.create"
         | "workspace.rename"
+        /** Restores the workspace archived last from this window. */
+        | "workspace.undoArchive"
         | "tab.create"
         | "tab.createTerminal"
         | "tab.rename"
@@ -397,6 +399,7 @@ const KEYSTROKE_ONLY: ReadonlySet<Action["type"]> = new Set([
   "terminals.open",
   "agent.unarchive",
   "agent.clear",
+  "workspace.undoArchive",
   "workspace.toggleRead",
   "workspace.togglePin",
   "workspace.labels",

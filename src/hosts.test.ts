@@ -67,7 +67,6 @@ function live(label: string, closed: string[]): FakeLive {
       renameWorkspace: async () => {},
       renameTab: async () => {},
       closeTab: async () => {},
-      archiveWorkspace: async () => {},
     },
     catalog: {
       providers: async () => [],

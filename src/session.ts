@@ -31,6 +31,14 @@ export function createSession(
       checkout: connection.git.checkout,
       forkContext: connection.agentFeatures.forkContext,
       files: connection.files,
+      archives: {
+        ...connection.archives,
+        async archive(id, options) {
+          const outcome = await connection.archives.archive(id, options);
+          if (outcome.kind === "archived") directory.drop(id);
+          return outcome;
+        },
+      },
     }),
     connection.management.capabilities,
   );

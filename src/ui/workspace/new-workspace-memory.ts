@@ -3,8 +3,8 @@ import type { PreferenceStorage } from "../agent/thinking-preference.js";
 
 /** What the last New workspace was created with; the next one offers it first. */
 export interface NewWorkspaceChoice {
-  /** The project as listed in the New workspace step (the merged view key). */
-  projectId: string;
+  /** The project as listed in the New workspace step (the merged view key); null for No project. */
+  projectId: string | null;
   /** The host it was created on; null with a single daemon. */
   hostId: string | null;
   provider: string;
@@ -52,7 +52,8 @@ function parseFile(contents: string | null): NewWorkspaceChoice | null {
   const model = text(parsed, "model");
   const thinkingOptionId = text(parsed, "thinkingOptionId");
   if (
-    !projectId ||
+    projectId === undefined ||
+    projectId === "" ||
     hostId === undefined ||
     !provider ||
     !model ||

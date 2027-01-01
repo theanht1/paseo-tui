@@ -114,3 +114,23 @@ it("names a merged project after a custom name from any host", () => {
   ]);
   expect(merged.projects[0]?.projectCustomName).toBe("App!");
 });
+
+it("keeps every host's workspaces without a project, outside the merged projects", () => {
+  const host = (hostId: string) => ({
+    hostId,
+    label: hostId,
+    projects: [project("p", "app", "k")],
+    workspaces: [
+      { ...workspace(`${hostId}-loose`, "p"), projectId: null },
+      workspace(`${hostId}-app`, "p"),
+    ],
+  });
+  const merged = mergeHosts([host("local"), host("build")]);
+  expect(merged.workspaces.map((w) => [w.id, w.projectId])).toEqual([
+    ["local-loose", null],
+    ["local-app", "k"],
+    ["build-loose", null],
+    ["build-app", "k"],
+  ]);
+  expect(merged.workspaceHosts.get("build-loose")).toBe("build");
+});

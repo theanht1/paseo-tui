@@ -135,7 +135,6 @@ async function splitSetup(extra: Partial<AppProps> = {}) {
     closeTab: async (tab) => {
       closedTabs.push(tab.key);
     },
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
   const result = await setup(

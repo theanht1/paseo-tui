@@ -159,6 +159,9 @@ export interface ManageCommands {
   /** Hosts can be listed and added. */
   hosts: boolean;
   archiveWorkspace(workspace: WorkspaceRow): void;
+  /** The workspace an undo would restore; null or absent when there is none. */
+  undoableArchive?: WorkspaceRow | null;
+  undoArchive?(): void;
   transferWorkspace(workspace: WorkspaceRow): void;
   addProject(): void;
   listProjects(): void;
@@ -185,8 +188,22 @@ function manageCommands(manage: ManageCommands): CommandItem[] {
       run();
     },
   });
-  const { workspace } = manage;
+  const { workspace, undoableArchive, undoArchive } = manage;
   return [
+    ...(undoableArchive && undoArchive
+      ? [
+          {
+            ...item(
+              "undo-archive",
+              "Undo archive",
+              undoableArchive.title || undoableArchive.name,
+              ["undo", "restore", "unarchive", "workspace"],
+              undoArchive,
+            ),
+            action: { type: "workspace.undoArchive" as const },
+          },
+        ]
+      : []),
     ...(workspace
       ? [
           item(

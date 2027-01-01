@@ -3,6 +3,7 @@ import { agent } from "../../test/fixtures.js";
 import { NO_ORDER, type StoredOrder } from "./ordering.js";
 import {
   cycleTab,
+  NO_PROJECT_KEY,
   projectMove,
   projectTree,
   tabMove,
@@ -102,7 +103,7 @@ it("orders projects by the stored order, appending new projects", () => {
     [],
     order({ projects: ["third", "repo"] }),
   );
-  expect(tree.map((node) => node.project.projectId)).toEqual([
+  expect(tree.map((node) => node.project?.projectId)).toEqual([
     "third",
     "repo",
     "other",
@@ -167,4 +168,46 @@ it("moving a tab stores the workspace's tab order", () => {
     keys: ["terminal:shell", "agent:a"],
   });
   expect(tabMove(tabs, NO_ORDER, "main", "terminal:shell", 1)).toBeNull();
+});
+
+const loose = {
+  ...main,
+  id: "loose",
+  name: "Loose",
+  projectId: null,
+  projectRootPath: null,
+};
+it("groups workspaces without a project last, and only when there are any", () => {
+  const second = { ...loose, id: "second" };
+  const tree = projectTree(
+    [project, other],
+    [loose, main, second],
+    order({
+      projects: ["other", "repo"],
+      workspaces: new Map([[NO_PROJECT_KEY, ["second", "loose"]]]),
+    }),
+  );
+  expect(
+    tree.map((node) => [
+      node.project?.projectId ?? null,
+      node.workspaces.map(({ id }) => id),
+    ]),
+  ).toEqual([
+    ["other", []],
+    ["repo", ["main"]],
+    [null, ["second", "loose"]],
+  ]);
+  expect(projectTree([project], [main])).toHaveLength(1);
+});
+it("orders No project workspaces but keeps their group last", () => {
+  const second = { ...loose, id: "second" };
+  const tree = projectTree([project, other], [main, loose, second]);
+  expect(workspaceMove(tree, NO_ORDER, "loose", 1)).toEqual({
+    kind: "workspaces",
+    projectKey: NO_PROJECT_KEY,
+    keys: ["second", "loose"],
+  });
+  expect(projectMove(tree, NO_ORDER, "loose", -1)).toBeNull();
+  const last = projectTree([project], [main, loose]);
+  expect(projectMove(last, NO_ORDER, "main", 1)).toBeNull();
 });

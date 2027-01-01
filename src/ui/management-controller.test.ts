@@ -49,7 +49,6 @@ it("prefills rename, runs the operation, refreshes data and exposes failures", a
         names.push(title);
       },
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async () => {},
       createWorkspace: async () => {
         throw Error("Unexpected");
@@ -200,7 +199,6 @@ it("requires confirmation for the captured tab, cancels safely and reports faile
       },
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async (target) => {
         if (denied) throw Error("Close denied");
         events.push(`close:${target.key}`);
@@ -266,7 +264,6 @@ it("closes a blank agent's tab without asking, still closing it on the daemon", 
       },
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async (target) => {
         events.push(`close:${target.key}`);
       },
@@ -314,7 +311,6 @@ it("closes an archived agent's tab at once without archiving it again", async ()
       },
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async (target) => {
         events.push(`close:${target.key}`);
       },
@@ -331,67 +327,6 @@ it("closes an archived agent's tab at once without archiving it again", async ()
   expect(events).toEqual(["closed:agent:old"]);
 });
 
-it("confirms workspace archive before mutation and refreshes after success", async () => {
-  const workspace = {
-    id: "w",
-    projectId: "p",
-    projectRootPath: "/repo",
-    activityAt: null,
-    statusEnteredAt: null,
-    workspaceDirectory: "/repo",
-    name: "Main",
-  };
-  const calls: string[] = [];
-  const controller = createManagementController(() => ({
-    projects: [],
-    agents: [],
-    workspaces: [],
-    workspace,
-    tab: null,
-    catalog: null,
-    actions: {
-      ...NO_PROJECT_ACTIONS,
-      baseBranches: async () => ({ branches: ["main"], defaultBranch: "main" }),
-      openFile: async () => {
-        throw Error("Unexpected");
-      },
-      createWorkspace: async () => {
-        throw Error("Unexpected");
-      },
-      createAgent: async () => agent("a"),
-      createTerminal: async () => {
-        throw Error("Unexpected");
-      },
-      renameWorkspace: async () => {},
-      renameTab: async () => {},
-      closeTab: async () => {},
-      archiveWorkspace: async (target) => {
-        calls.push(target.id);
-      },
-    },
-    refresh: async () => {
-      calls.push("refresh");
-    },
-    opened() {},
-    archived(target) {
-      calls.push(`archived:${target.id}`);
-    },
-  }));
-  controller.archiveWorkspace(workspace);
-  expect(calls).toEqual([]);
-  expect(controller.getSnapshot().overlay).toEqual({
-    kind: "confirm-archive",
-    workspace,
-  });
-  controller.close();
-  expect(controller.getSnapshot().overlay).toEqual({ kind: "closed" });
-  controller.confirmArchiveWorkspace();
-  expect(calls).toEqual([]);
-  controller.archiveWorkspace(workspace);
-  controller.confirmArchiveWorkspace();
-  await controller.settled();
-  expect(calls).toEqual(["w", "archived:w", "refresh"]);
-});
 it("creates a new agent tab immediately from the current tab's config and keeps terminals reachable", async () => {
   const workspace = {
     id: "w",
@@ -425,7 +360,6 @@ it("creates a new agent tab immediately from the current tab's config and keeps 
       },
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async () => {},
       createWorkspace: async () => {
         throw Error("Unexpected");
@@ -556,7 +490,6 @@ function placementSetup(
       },
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async () => {},
       createWorkspace: async (target, input, placement) => {
         calls.push({
@@ -702,7 +635,6 @@ it("opens a file in an editor terminal of the given workspace and asks for termi
       baseBranches: async () => ({ branches: [], defaultBranch: null }),
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async () => {},
       createWorkspace: async () => {
         throw Error("Unexpected");
@@ -765,7 +697,6 @@ it("opens the diff tool in the workspace once and refocuses its open tab", async
       baseBranches: async () => ({ branches: [], defaultBranch: null }),
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async () => {},
       createWorkspace: async () => {
         throw Error("Unexpected");
@@ -829,7 +760,6 @@ it("openEditor creates a terminal running the configured editor and opens it wit
       baseBranches: async () => ({ branches: [], defaultBranch: null }),
       renameWorkspace: async () => {},
       renameTab: async () => {},
-      archiveWorkspace: async () => {},
       closeTab: async () => {},
       createWorkspace: async () => {
         throw Error("Unexpected");
@@ -905,7 +835,6 @@ it("fork into a new workspace names the workspace after the fork", async () => {
     renameAgent: async () => {},
     renameTerminal: async () => {},
     archiveAgent: async () => {},
-    archiveWorkspace: async () => {},
     killTerminal: async () => {},
     branches: async () => ({ branches: [], baseRef: null }),
     projects: { add: null, remove: null, directories: async () => [] },
@@ -983,6 +912,7 @@ it("puts the last new workspace's project and provider first and remembers the n
   expect(projects.map((item) => [item.title, item.subtitle])).toEqual([
     ["Repo", "/repo · last used"],
     ["Other", "/other"],
+    ["No project", "A new folder the host makes"],
     ["Add project…", "Find a directory on the host"],
   ]);
   const providers = await walk(state.overlay.step, ["Other"]);

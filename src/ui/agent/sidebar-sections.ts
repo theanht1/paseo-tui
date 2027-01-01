@@ -9,7 +9,11 @@ import {
   type OrderChange,
   type StoredOrder,
 } from "../workspace/ordering.js";
-import type { ProjectNode, WorkspaceRow } from "../workspace/workspaces.js";
+import {
+  type ProjectNode,
+  projectKey,
+  type WorkspaceRow,
+} from "../workspace/workspaces.js";
 
 export type SidebarGrouping = "project" | "status";
 export type SidebarSection =
@@ -22,7 +26,8 @@ export type SidebarSection =
   | {
       kind: "project";
       key: string;
-      project: PaseoProject;
+      /** Null for the No project group. */
+      project: PaseoProject | null;
       workspaces: readonly WorkspaceRow[];
     }
   | {
@@ -72,14 +77,16 @@ function pinnedRows(
     .toSorted((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""));
   return applyStoredOrder(pinned, stored, (row) => row.id);
 }
-/** The tree without its pinned workspaces; projects stay even when emptied. */
+/** The tree without its pinned workspaces; projects stay even when emptied, No project does not. */
 export function unpinnedProjects(
   projects: readonly ProjectNode[],
 ): ProjectNode[] {
-  return projects.map((node) => ({
-    ...node,
-    workspaces: node.workspaces.filter((row) => !isPinned(row)),
-  }));
+  return projects
+    .map((node) => ({
+      ...node,
+      workspaces: node.workspaces.filter((row) => !isPinned(row)),
+    }))
+    .filter(({ project, workspaces }) => project || workspaces.length);
 }
 /** Moves a pinned workspace by `delta` within Pinned; null for unpinned ones or at an edge. */
 export function pinnedMove(
@@ -139,7 +146,7 @@ function groupedSections(
   if (grouping === "project")
     return projects.map(({ project, workspaces }) => ({
       kind: "project",
-      key: `project:${project.projectId}`,
+      key: `project:${projectKey(project)}`,
       project,
       workspaces,
     }));

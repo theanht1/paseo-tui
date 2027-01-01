@@ -26,6 +26,7 @@ import {
   createTerminalListAdapter,
   createTerminalStreamAdapter,
   createUsageAdapter,
+  createWorkspaceArchiveAdapter,
   createWorkspaceLabelAdapter,
   createWorkspacePinAdapter,
   createWorkspaceReadAdapter,
@@ -47,6 +48,7 @@ import type {
   HostInfoPort,
   ProjectPort,
   ProviderCatalogPort,
+  WorkspaceArchivePort,
   WorkspaceLabelPort,
   WorkspacePinPort,
   WorkspaceReadPort,
@@ -86,6 +88,7 @@ export interface Connection {
   workspaceScripts: WorkspaceScriptPort | null;
   /** Null when the daemon lacks `workspaceSetupObservation`. */
   workspaceSetup: WorkspaceSetupPort | null;
+  archives: WorkspaceArchivePort;
   schedules: ReturnType<typeof createScheduleAdapter>;
   terminalList: ReturnType<typeof createTerminalListAdapter>;
   projects: ProjectPort;
@@ -180,7 +183,11 @@ export function hostClientConfig({
     clientId: `paseo-tui-${randomUUID()}`,
     clientType: "cli",
     appVersion: packageJson.version,
-    capabilities: { [CLIENT_CAPS.providerSubagentArchive]: true },
+    capabilities: {
+      [CLIENT_CAPS.providerSubagentArchive]: true,
+      [CLIENT_CAPS.workspaceArchiveWarnings]: true,
+      [CLIENT_CAPS.projectlessWorkspaces]: true,
+    },
     reconnect: { enabled: true },
   };
   if (password) config.password = password;
@@ -257,6 +264,7 @@ export async function connect(
     workspacePins: createWorkspacePinAdapter(daemon),
     workspaceScripts: createWorkspaceScriptAdapter(daemon, api.workspaces),
     workspaceSetup: createWorkspaceSetupAdapter(daemon),
+    archives: createWorkspaceArchiveAdapter(daemon),
     schedules: createScheduleAdapter(daemon),
     terminalList: createTerminalListAdapter(daemon),
     projects: createProjectAdapter(daemon),

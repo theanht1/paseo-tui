@@ -261,7 +261,7 @@ import {
 } from "./schedules/heartbeats-store.js";
 import { schedulesStep } from "./schedules/schedule-commands.js";
 import { type ScheduleHosts, scheduleDeps } from "./schedules/schedule-deps.js";
-import { statusLabel } from "./status-hints.js";
+import { operationStatus, statusLabel } from "./status-hints.js";
 import { SubagentPill } from "./subagents/SubagentPill.js";
 import { SubagentPopup } from "./subagents/SubagentPopup.js";
 import {
@@ -524,7 +524,9 @@ export function App({
   const renderer = useRenderer();
   const router = useMemo(() => createKeyRouter(), []);
   const clipboardWriter: ClipboardWriter = clipboard ?? renderer;
-  const [notice, setNotice] = useState<{ text: string } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; ms?: number } | null>(
+    null,
+  );
   const [drafts] = useState(() =>
     createPromptDrafts((text) =>
       measureEditText(text, { widthMethod: renderer.widthMethod }),
@@ -535,7 +537,7 @@ export function App({
   );
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 2500);
+    const timer = setTimeout(() => setNotice(null), notice.ms ?? 2500);
     return () => clearTimeout(timer);
   }, [notice]);
   function copy(text: string) {
@@ -585,21 +587,16 @@ export function App({
   const { width, height } = useTerminalDimensions();
   const { groups, error } = useStore(agents);
   const directoryState = useStore(directory);
-  const [archivedWorkspaces, setArchivedWorkspaces] = useState<
-    ReadonlySet<string>
-  >(new Set());
   const orderMemory = useMemo(() => order ?? sessionOrderMemory(), [order]);
   const storedOrder = useStore(orderMemory);
   const projects = useMemo(
     () =>
       projectTree(
         directoryState.projects,
-        directoryState.workspaces.filter(
-          (workspace) => !archivedWorkspaces.has(workspace.id),
-        ),
+        directoryState.workspaces,
         storedOrder,
       ),
-    [directoryState, archivedWorkspaces, storedOrder],
+    [directoryState, storedOrder],
   );
   const workspaces = useMemo(
     () => projects.flatMap((project) => project.workspaces),
@@ -1844,13 +1841,11 @@ export function App({
             directoryState.hosts?.placements.get(projectId) ?? [],
         }
       : {}),
-    notify: (text) => setNotice({ text }),
+    notify: (text, ms) =>
+      setNotice({ text, ...(ms === undefined ? {} : { ms }) }),
     ...(newWorkspaceMemory ? { newWorkspaceMemory } : {}),
     refresh: async () => {
       await refresh?.();
-    },
-    archived(workspace) {
-      setArchivedWorkspaces((previous) => new Set([...previous, workspace.id]));
     },
     siblings: (tab) => {
       const id = tabWorkspaceId(tab);
@@ -1936,6 +1931,7 @@ export function App({
     [],
   );
   const managementState = useStore(manager);
+  const operation = operationStatus(managementState);
   /** The agent's workspace, else the active one. */
   function workspaceOf(agentId: string) {
     const owner = flat.find((agent) => agent.id === agentId);
@@ -2363,6 +2359,9 @@ export function App({
         returnMode.current = paletteReturnMode(mode);
         setMode({ kind: "palette" });
         break;
+      case "workspace.undoArchive":
+        void manager.undoArchive();
+        break;
       case "agent.unarchive":
         if (focusedArchived) unarchive(focusedArchived);
         break;
@@ -2783,7 +2782,9 @@ export function App({
           place: [
             ...(project
               ? [project.projectCustomName || project.projectDisplayName]
-              : []),
+              : row.projectId === null
+                ? ["No project"]
+                : []),
             ...(host ? [host] : []),
           ],
         };
@@ -2882,6 +2883,8 @@ export function App({
         null,
       hosts: hosts !== undefined,
       archiveWorkspace: (workspace) => manager.archiveWorkspace(workspace),
+      undoableArchive: manager.undoableArchive(),
+      undoArchive: () => void manager.undoArchive(),
       transferWorkspace: (workspace) => manager.transferWorkspace(workspace),
       addProject: () => manager.addProject(),
       listProjects: () => manager.listProjects(),
@@ -3193,7 +3196,8 @@ export function App({
     }
     if (
       managementState.overlay.kind === "confirm-close" ||
-      managementState.overlay.kind === "confirm-archive"
+      managementState.overlay.kind === "confirm-archive" ||
+      managementState.overlay.kind === "message"
     )
       return;
     const always = globalAction(event, bindings);
@@ -3450,7 +3454,11 @@ export function App({
                   selectedId={selectedWorkspace?.id ?? null}
                   openId={activeWorkspaceId}
                   onSelect={openWorkspace}
-                  onCreate={(project) => manager.createWorkspace(project)}
+                  onCreate={(project) =>
+                    project
+                      ? manager.createWorkspace(project)
+                      : manager.createProjectlessWorkspace()
+                  }
                   onContext={(workspace, x, y) =>
                     manager.menu({ kind: "workspace", workspace }, x, y)
                   }
@@ -3918,7 +3926,7 @@ export function App({
               </text>
             ) : null}
             <StatusBar
-              loading={managementState.operation.kind === "running"}
+              loading={operation.running}
               onHelp={() => {
                 manager.close();
                 setPreview(null);
@@ -3928,10 +3936,7 @@ export function App({
                 label,
                 quitPending: quitNotice !== null,
                 notice: notice?.text ?? null,
-                operation:
-                  managementState.operation.kind === "idle"
-                    ? null
-                    : managementState.operation.message,
+                operation: operation.text,
                 createError: createError?.message ?? null,
                 filter: filterNote(filterKeys, allLabels),
               })}

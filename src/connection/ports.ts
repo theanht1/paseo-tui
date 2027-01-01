@@ -18,6 +18,7 @@ import type {
   SessionOutboundMessage,
   UploadedFileAttachment,
   UsageReportEntry,
+  WorkspaceArchiveWarning,
   WorkspaceSetupSnapshot,
 } from "@getpaseo/protocol/messages";
 import type {
@@ -85,6 +86,37 @@ export interface WorkspaceReadPort {
 /** Pins a workspace to the sidebar top; absent without the daemon's `workspacePinning`. */
 export interface WorkspacePinPort {
   setPinned(workspaceId: string, pinned: boolean): Promise<void>;
+}
+/** One thing an archive would lose: the host's `message`, and a `code` with `params` for known ones. */
+export type { WorkspaceArchiveWarning };
+/** What a finished archive request did; a failed one throws. */
+export type ArchiveOutcome =
+  | {
+      kind: "archived";
+      /** A worktree folder the host could not delete. */
+      leftBehind: { path: string; reason: string } | null;
+    }
+  /** Something would be lost and `force` was not set: nothing was archived. */
+  | { kind: "blocked"; warnings: readonly WorkspaceArchiveWarning[] }
+  /** Undone while it was still running. */
+  | { kind: "canceled" };
+export interface WorkspaceArchivePort {
+  /** `force` also deletes uncommitted files and stops running agents. */
+  archive(
+    workspaceId: string,
+    options: { force: boolean },
+  ): Promise<ArchiveOutcome>;
+  /**
+   * What archiving these workspaces together would lose, per workspace.
+   * Null without the daemon's `workspaceArchiveWarnings`.
+   */
+  inspect:
+    | ((
+        workspaceIds: readonly string[],
+      ) => Promise<ReadonlyMap<string, readonly WorkspaceArchiveWarning[]>>)
+    | null;
+  /** Null without the daemon's `workspaceArchiveUndo`. */
+  undo: ((workspaceId: string) => Promise<void>) | null;
 }
 /** Provider usage/quota reports; absent unless the daemon has `usageSources` or `providerUsageList`. */
 export interface UsagePort {

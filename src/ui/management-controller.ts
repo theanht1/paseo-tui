@@ -14,6 +14,8 @@ import { editorTerminal } from "./file-links/editor-terminal.js";
 import type { FileLink } from "./file-links/links.js";
 import { type HostScope, type HostsPort, hostSubtitle } from "./hosts/hosts.js";
 import type { ProjectPlacement } from "./hosts/merge.js";
+import { createArchiveUndo } from "./workspace/archive-undo.js";
+import { archiveReasons } from "./workspace/archive-warnings.js";
 import { defaultBaseBranch } from "./workspace/base-branch.js";
 import {
   closeOthersPlan,
@@ -24,6 +26,8 @@ import { diffToolTab, diffToolTerminal } from "./workspace/diff-tool.js";
 import type { NewWorkspaceMemory } from "./workspace/new-workspace-memory.js";
 import { newTabInput } from "./workspace/tab-template.js";
 import type {
+  CreatedWorkspace,
+  LeftBehind,
   WorkspaceActions,
   WorkspacePlacement,
 } from "./workspace/workspace-actions.js";
@@ -48,9 +52,16 @@ export type ManagementOverlay =
   | { kind: "closed" }
   | { kind: "wizard"; title: string; step: CommandStep }
   | { kind: "confirm-close"; tab: WorkspaceTab }
-  | { kind: "confirm-archive"; workspace: WorkspaceRow }
+  | { kind: "confirm-archive"; workspace: WorkspaceRow; check: ArchiveCheck }
+  | { kind: "message"; title: string; lines: readonly string[] }
   | { kind: "menu"; target: RenameTarget; x: number; y: number };
-interface ManagementSnapshot {
+/** What the workspace's host said an archive would lose. */
+export type ArchiveCheck =
+  | { kind: "checking" }
+  /** The host is too old to say. */
+  | { kind: "unchecked" }
+  | { kind: "warned"; reasons: readonly string[] };
+export interface ManagementSnapshot {
   overlay: ManagementOverlay;
   operation:
     | { kind: "idle" }
@@ -86,13 +97,12 @@ export interface ManagementContext {
   };
   /** Shows a tab that stays open. */
   show?(tab: WorkspaceTab): void;
-  archived?(workspace: WorkspaceRow): void;
   /** Every host, to add projects and hosts on; absent with a single daemon (tests). */
   hosts?: HostsPort;
   /** Where a (merged) project lives, one entry per host; absent with a single daemon. */
   placements?(projectId: string): readonly ProjectPlacement[];
-  /** A short confirmation in the status bar. */
-  notify?(text: string): void;
+  /** A short confirmation in the status bar, for `ms` when given. */
+  notify?(text: string, ms?: number): void;
   /** The last New workspace's project and provider, offered first next time. */
   newWorkspaceMemory?: NewWorkspaceMemory;
 }
@@ -110,7 +120,8 @@ export interface AgentSeed {
 }
 /** The project as listed in the Project step, and the host chosen for it; kept as the last New workspace. */
 interface Origin {
-  projectId: string;
+  /** Null for No project. */
+  projectId: string | null;
   hostId: string | null;
 }
 /** A host to create on: the window's own management (`host` null) or one host's. */
@@ -132,6 +143,13 @@ function toggled(selected: ReadonlySet<string>, id: string) {
   if (!next.delete(id)) next.add(id);
   return next;
 }
+/** How long the desktop app offers Undo after an archive. */
+const UNDO_NOTICE_MS = 6000;
+/** A worktree can take a while to come back; the result replaces this. */
+const RESTORING_NOTICE_MS = 60_000;
+function workspaceName(workspace: WorkspaceRow) {
+  return workspace.title || workspace.name;
+}
 function projectName(project: PaseoProject) {
   return project.projectCustomName || project.projectDisplayName;
 }
@@ -142,6 +160,7 @@ export function createManagementController(context: () => ManagementContext) {
     operation: { kind: "idle" },
   };
   let pending = Promise.resolve();
+  const undo = createArchiveUndo(() => context().workspaces);
   function publish(next: ManagementSnapshot) {
     snapshot = next;
     emitter.notify();
@@ -151,6 +170,9 @@ export function createManagementController(context: () => ManagementContext) {
   }
   function wizard(title: string, step: CommandStep) {
     publish({ ...snapshot, overlay: { kind: "wizard", title, step } });
+  }
+  function message(title: string, lines: readonly string[]) {
+    publish({ ...snapshot, overlay: { kind: "message", title, lines } });
   }
   function actions() {
     const port = context().actions;
@@ -249,8 +271,8 @@ export function createManagementController(context: () => ManagementContext) {
   function connectedHosts(hosts: HostsPort) {
     return hosts.list().filter((host) => host.status === "connected");
   }
-  function notify(text: string) {
-    context().notify?.(text);
+  function notify(text: string, ms?: number) {
+    context().notify?.(text, ms);
   }
   /** Asks which connected host when there is more than one. */
   function hostStep(
@@ -351,11 +373,26 @@ export function createManagementController(context: () => ManagementContext) {
       attachments,
     };
   }
-  /** Creates the workspace, configuring its first agent unless a seed already did. */
   function configure(
     target: Target,
     project: PaseoProject,
     placement: WorkspacePlacement,
+    seed: AgentSeed | null,
+    origin: Origin,
+  ): CommandStep | undefined {
+    return firstAgent(
+      target,
+      project.projectRootPath,
+      (input) => target.actions().createWorkspace(project, input, placement),
+      seed,
+      origin,
+    );
+  }
+  /** Creates the workspace, configuring its first agent unless a seed already did. */
+  function firstAgent(
+    target: Target,
+    cwd: string,
+    createWith: (input: CreateAgentInput) => Promise<CreatedWorkspace>,
     seed: AgentSeed | null,
     origin: Origin,
   ): CommandStep | undefined {
@@ -368,9 +405,7 @@ export function createManagementController(context: () => ManagementContext) {
         async () => {
           await context().thinkingPreference?.flush();
           const agentInput = await input();
-          const result = await target
-            .actions()
-            .createWorkspace(project, agentInput, placement);
+          const result = await createWith(agentInput);
           context().newWorkspaceMemory?.set({
             ...origin,
             provider: agentInput.provider,
@@ -382,12 +417,12 @@ export function createManagementController(context: () => ManagementContext) {
       );
     }
     if (seed) {
-      create(() => seededInput(seed, project.projectRootPath));
+      create(() => seededInput(seed, cwd));
       return undefined;
     }
     return agentConfigurationStep(
       target.catalog,
-      project.projectRootPath,
+      cwd,
       (input) => create(async () => input),
       {
         titlePlaceholder: "Workspace and tab title (optional)",
@@ -465,6 +500,61 @@ export function createManagementController(context: () => ManagementContext) {
       ],
     };
   }
+  /** The host makes the folder, so the first agent names none. */
+  function projectlessAgent(
+    target: Target,
+    hostId: string | null,
+    seed: AgentSeed | null,
+  ) {
+    return firstAgent(
+      target,
+      "",
+      (input) => target.actions().createProjectlessWorkspace(input),
+      seed,
+      { projectId: null, hostId },
+    );
+  }
+  /** No project › Host (when several can) › first agent. */
+  function projectlessStep(seed: AgentSeed | null): CommandStep | undefined {
+    const { hosts } = context();
+    const unsupported = () => {
+      notify("Update the host to start a workspace with no project.");
+      return undefined;
+    };
+    if (!hosts)
+      return actions().supportsNoProject()
+        ? projectlessAgent(here, null, seed)
+        : unsupported();
+    const able = connectedHosts(hosts)
+      .map((host) => ({ host, scope: hosts.scope(host.id) }))
+      .filter(({ scope }) => scope.actions.supportsNoProject());
+    const [first] = able;
+    if (!first) return unsupported();
+    if (able.length === 1)
+      return projectlessAgent(scoped(first.scope), first.host.id, seed);
+    const lastHost = context().newWorkspaceMemory?.last()?.hostId;
+    return {
+      kind: "choice",
+      title: "Host",
+      items: () =>
+        able
+          .toSorted(
+            (a, b) =>
+              Number(b.host.id === lastHost) - Number(a.host.id === lastHost),
+          )
+          .map(({ host, scope }) => ({
+            id: `host:${host.id}`,
+            group: "Workspaces" as const,
+            title: host.label,
+            subtitle: `${hostSubtitle(host)}${host.id === lastHost ? " · last used" : ""}`,
+            run: () => projectlessAgent(scoped(scope), host.id, seed),
+          })),
+    };
+  }
+  function createProjectlessWorkspace() {
+    const step = projectlessStep(null);
+    if (step) wizard("New workspace", step);
+  }
   function addProjectItem() {
     return {
       id: "add-project",
@@ -474,14 +564,22 @@ export function createManagementController(context: () => ManagementContext) {
       run: () => hostStep(directoryStep),
     };
   }
-  /** Every project (merged across hosts); each continues to its host and placement. */
+  /** Every project (merged across hosts) and No project; each continues to its host and placement. */
   function projectStep(seed: AgentSeed | null): CommandStep {
     return {
       kind: "choice",
       title: "Project",
       items: () => {
         const last = context().newWorkspaceMemory?.last()?.projectId;
+        const noProject: CommandItem = {
+          id: "no-project",
+          group: "Workspaces",
+          title: "No project",
+          subtitle: `A new folder the host makes${last === null ? " · last used" : ""}`,
+          run: () => projectlessStep(seed),
+        };
         return [
+          ...(last === null ? [noProject] : []),
           ...context()
             .projects.toSorted(
               (a, b) =>
@@ -497,6 +595,7 @@ export function createManagementController(context: () => ManagementContext) {
                   : project.projectRootPath,
               run: () => placementStep(project, seed),
             })),
+          ...(last === null ? [] : [noProject]),
           addProjectItem(),
         ];
       },
@@ -545,19 +644,68 @@ export function createManagementController(context: () => ManagementContext) {
   function addProject() {
     wizard("Add project", hostStep(directoryStep));
   }
-  function removeStep(project: PaseoProject): CommandStep {
+  function leftBehindLines(
+    left: readonly LeftBehind[],
+    named: boolean,
+  ): string[] {
+    return left.flatMap(({ workspace, path, reason }) => [
+      `${named ? `${workspaceName(workspace)}: its` : "Its"} folder is still on disk: ${path}`,
+      reason,
+    ]);
+  }
+  /** `left` are folders an attempt that the host blocked halfway left on disk. */
+  function removeStep(
+    project: PaseoProject,
+    left: readonly LeftBehind[] = [],
+  ): CommandStep {
     const workspaces = context().workspaces.filter(
       (workspace) => workspace.projectId === project.projectId,
     );
     const count = workspaces.length;
+    let confirmed: ReadonlySet<string> = new Set();
     return {
       kind: "confirm",
-      title: `Remove ${projectName(project)}? Archives its ${count} workspace${count === 1 ? "" : "s"} and deletes their worktrees; the main checkout stays`,
+      title: `Remove ${projectName(project)}`,
+      async prepare() {
+        const { warned, unchecked, offline } =
+          await actions().inspectArchive(workspaces);
+        confirmed = new Set(warned.map(({ workspace }) => workspace.id));
+        return {
+          text: `Remove ${projectName(project)}? Archives its ${count} workspace${count === 1 ? "" : "s"} and deletes their worktrees; the main checkout stays`,
+          details: [
+            ...warned.map(
+              ({ workspace, warnings }) =>
+                `${workspaceName(workspace)}: ${archiveReasons(warnings).join(", ")}`,
+            ),
+            ...(unchecked.length
+              ? [
+                  `${unchecked.map(workspaceName).join(", ")}: update the Paseo daemon on the host to see what would be lost`,
+                ]
+              : []),
+            ...offline.map((host) => `${host} is offline: its workspaces stay`),
+            ...leftBehindLines(left, true),
+          ],
+        };
+      },
       confirm() {
         run("Removing project…", async () => {
-          await actions().removeProject(project, workspaces);
+          const outcome = await actions().removeProject(
+            project,
+            workspaces,
+            confirmed,
+          );
           await context().refresh();
+          const leftBehind = [...left, ...outcome.leftBehind];
+          if (outcome.kind === "blocked") {
+            wizard("Remove project", removeStep(project, leftBehind));
+            return;
+          }
           notify(`Removed project ${projectName(project)}`);
+          if (leftBehind.length)
+            message(
+              `Removed project ${projectName(project)}`,
+              leftBehindLines(leftBehind, true),
+            );
         });
       },
     };
@@ -913,9 +1061,110 @@ export function createManagementController(context: () => ManagementContext) {
         throw Error(`Could not close ${failures.join("; ")}`);
     });
   }
+  /** Archives at once unless the host says something would be lost. */
   function archiveWorkspace(workspace: WorkspaceRow) {
     if (snapshot.operation.kind === "running") return;
-    publish({ ...snapshot, overlay: { kind: "confirm-archive", workspace } });
+    const checking: ManagementOverlay = {
+      kind: "confirm-archive",
+      workspace,
+      check: { kind: "checking" },
+    };
+    publish({ overlay: checking, operation: { kind: "idle" } });
+    const canceled = () => snapshot.overlay !== checking;
+    pending = Promise.resolve()
+      .then(() => actions().inspectArchive([workspace]))
+      .then(
+        ({ warned, unchecked }) => {
+          if (canceled()) return;
+          const found = warned[0];
+          if (found) confirmLosses(workspace, archiveReasons(found.warnings));
+          else if (unchecked.length)
+            publish({
+              ...snapshot,
+              overlay: { ...checking, check: { kind: "unchecked" } },
+            });
+          else return archiveNow(workspace, false);
+        },
+        (error: unknown) => {
+          if (canceled()) return;
+          publish({
+            overlay: { kind: "closed" },
+            operation: {
+              kind: "error",
+              message: error instanceof Error ? error.message : String(error),
+            },
+          });
+        },
+      );
+  }
+  function confirmLosses(workspace: WorkspaceRow, reasons: readonly string[]) {
+    publish({
+      ...snapshot,
+      overlay: {
+        kind: "confirm-archive",
+        workspace,
+        check: { kind: "warned", reasons },
+      },
+    });
+  }
+  function confirmArchiveWorkspace() {
+    if (snapshot.overlay.kind !== "confirm-archive") return;
+    const { workspace, check } = snapshot.overlay;
+    if (check.kind === "checking") return;
+    void archiveNow(workspace, check.kind === "warned");
+  }
+  function archiveNow(workspace: WorkspaceRow, force: boolean) {
+    const { id } = workspace;
+    const name = `“${workspaceName(workspace)}”`;
+    const undoable = actions().canUndoArchive(workspace);
+    run(`Archiving ${name}…${undoable ? " Ctrl-Z to undo" : ""}`, async () => {
+      if (undoable) undo.started(workspace);
+      const outcome = await actions()
+        .archiveWorkspace(workspace, { force })
+        .catch((error: unknown) => {
+          // The undo stopped it, and says itself how that went.
+          if (undo.isUndoing(id)) return { kind: "canceled" as const };
+          undo.forget(id);
+          throw error;
+        });
+      if (outcome.kind === "blocked") {
+        undo.forget(id);
+        confirmLosses(workspace, archiveReasons(outcome.warnings));
+        return;
+      }
+      undo.settled(id);
+      await context().refresh();
+      if (outcome.kind === "canceled") return;
+      if (!undo.isUndoing(id))
+        notify(
+          `Archived ${name}${undoable ? " · Ctrl-Z to undo" : ""}`,
+          UNDO_NOTICE_MS,
+        );
+      if (outcome.leftBehind)
+        message(
+          "Workspace archived",
+          leftBehindLines([{ workspace, ...outcome.leftBehind }], false),
+        );
+    });
+    return pending;
+  }
+  /** Restores the workspace archived last, even while its archive is still running. */
+  async function undoArchive() {
+    try {
+      const result = await undo.run(async (workspace) => {
+        const name = `“${workspaceName(workspace)}”`;
+        notify(`Restoring ${name}…`, RESTORING_NOTICE_MS);
+        await actions().undoArchive(workspace);
+        await context().refresh();
+        notify(`Restored ${name}`);
+      });
+      if (result === "nothing") notify("Nothing to undo");
+    } catch (error) {
+      notify(
+        `Couldn't undo the archive: ${error instanceof Error ? error.message : String(error)}`,
+        UNDO_NOTICE_MS,
+      );
+    }
   }
   function startTransfer(
     source: WorkspaceRow,
@@ -1177,15 +1426,6 @@ export function createManagementController(context: () => ManagementContext) {
         }),
     });
   }
-  function confirmArchiveWorkspace() {
-    if (snapshot.overlay.kind !== "confirm-archive") return;
-    const { workspace } = snapshot.overlay;
-    run("Archiving workspace…", async () => {
-      await actions().archiveWorkspace(workspace);
-      context().archived?.(workspace);
-      await context().refresh();
-    });
-  }
   function confirmCloseTab() {
     if (snapshot.overlay.kind !== "confirm-close") return;
     closeNow(snapshot.overlay.tab);
@@ -1211,6 +1451,7 @@ export function createManagementController(context: () => ManagementContext) {
     subscribe: emitter.subscribe,
     close,
     createWorkspace,
+    createProjectlessWorkspace,
     addProject,
     listProjects,
     removeProject,
@@ -1230,6 +1471,8 @@ export function createManagementController(context: () => ManagementContext) {
     archiveWorkspace,
     transferWorkspace,
     confirmArchiveWorkspace,
+    undoableArchive: undo.next,
+    undoArchive,
     confirmCloseTab,
     menu,
     renameMenu,

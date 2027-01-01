@@ -36,7 +36,6 @@ export function promptEditing(options: { files?: boolean } = {}) {
     renameWorkspace: async () => {},
     renameTab: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     openFile: async (_workspace, terminal) => {
       opened.push(terminal);
       setTerminals([editor]);

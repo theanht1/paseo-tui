@@ -50,8 +50,35 @@ test("keeps the last project, host, provider, model and thinking across a restar
   );
 });
 
+test("keeps No project as the last choice", async () => {
+  const file = storage();
+  const memory = await loadNewWorkspaceMemory(file);
+  const choice = {
+    projectId: null,
+    hostId: null,
+    provider: "claude",
+    model: "opus",
+    thinkingOptionId: null,
+  };
+  memory.set(choice);
+  await memory.flush();
+  expect((await loadNewWorkspaceMemory(storage(file.contents))).last()).toEqual(
+    choice,
+  );
+});
+
 test("ignores a damaged file", async () => {
   expect((await loadNewWorkspaceMemory(storage("{"))).last()).toBeNull();
+  for (const projectId of ["", '"projectId":"",'])
+    expect(
+      (
+        await loadNewWorkspaceMemory(
+          storage(
+            `{"version":2,${projectId}"hostId":null,"provider":"c","model":"m","thinkingOptionId":null}`,
+          ),
+        )
+      ).last(),
+    ).toBeNull();
   expect(
     (
       await loadNewWorkspaceMemory(

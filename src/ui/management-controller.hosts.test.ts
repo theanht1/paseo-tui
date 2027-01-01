@@ -43,6 +43,7 @@ type Call =
       input: CreateAgentInput;
       placement: WorkspacePlacement;
     }
+  | { kind: "projectless"; host: string; input: CreateAgentInput }
   | { kind: "add"; host: string; cwd: string }
   | { kind: "remove"; host: string; project: string; workspaces: string[] }
   | { kind: "directories"; host: string; query: string };
@@ -64,6 +65,7 @@ function actions(host: string, calls: Call[]): WorkspaceActions {
         project: target.projectId,
         workspaces: workspaces.map((workspace) => workspace.id),
       });
+      return { kind: "removed", leftBehind: [] };
     },
     baseBranches: async () => ({ branches: ["main"], defaultBranch: "main" }),
     createWorkspace: async (target, input, placement) => {
@@ -91,7 +93,6 @@ function actions(host: string, calls: Call[]): WorkspaceActions {
     renameWorkspace: async () => {},
     renameTab: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
   };
 }
 const catalog = {
@@ -111,6 +112,8 @@ const catalog = {
   onProvidersChange: () => () => {},
 };
 class FakeHosts implements HostsPort {
+  /** Hosts that can make workspaces with no project. */
+  projectless = new Set(["home", "build"]);
   connects: string[] = [];
   watched: string[] = [];
   added: unknown[] = [];
@@ -146,7 +149,17 @@ class FakeHosts implements HostsPort {
       id,
       label: id === "home" ? "local" : "Build",
       projects: async () => [project("remote", "/srv/remote", "git")],
-      actions: actions(id, this.calls),
+      actions: {
+        ...actions(id, this.calls),
+        supportsNoProject: () => this.projectless.has(id),
+        createProjectlessWorkspace: async (input) => {
+          this.calls.push({ kind: "projectless", host: id, input });
+          return {
+            workspace: { ...row("loose", ""), projectId: null },
+            agent: null,
+          };
+        },
+      },
       completions: {
         commands: async (source) => {
           this.listed.push({ host: id, source });
@@ -270,6 +283,7 @@ it("asks for the project first, then its host when the project is on several", a
   expect((await step.items()).map((item) => item.title)).toEqual([
     "app",
     "local",
+    "No project",
     "Add project…",
   ]);
   const host = await walk(step, ["app"]);
@@ -328,6 +342,7 @@ it("remembers the merged project and host, and offers that host first next time"
   expect((await projects.items()).map((item) => item.subtitle)).toEqual([
     "/repo/app · last used",
     "/repo",
+    "A new folder the host makes",
     "Find a directory on the host",
   ]);
   const host = await walk(projects, ["app"]);
@@ -498,10 +513,10 @@ it("lists the projects with workspace counts and removes one after confirming", 
     ["Add project…", "Find a directory on the host"],
   ]);
   const confirm = await walk(step, ["local", "Remove project…"]);
-  expect(confirm).toMatchObject({
-    kind: "confirm",
-    title:
-      "Remove local? Archives its 2 workspaces and deletes their worktrees; the main checkout stays",
+  if (confirm?.kind !== "confirm") throw Error("Expected a confirmation");
+  expect(await confirm.prepare?.()).toEqual({
+    text: "Remove local? Archives its 2 workspaces and deletes their worktrees; the main checkout stays",
+    details: [],
   });
   await walk(confirm, ["y"]);
   await controller.settled();
@@ -576,6 +591,75 @@ it("lists the first prompt's slash commands on the host the workspace is created
         kind: "draft",
         config: { provider: "codex", cwd: "/srv/app", model: "best" },
       },
+    },
+  ]);
+});
+
+it("creates a workspace with no project on a host that can, and offers both first next time", async () => {
+  let last: NewWorkspaceChoice | null = null;
+  const { controller, wizard, calls, hosts, opened } = setup({
+    newWorkspaceMemory: {
+      last: () => last,
+      set(choice: NewWorkspaceChoice) {
+        last = choice;
+      },
+      flush: async () => {},
+    },
+  });
+  controller.createWorkspace();
+  // No Local/Worktree step: the first agent comes right after the host.
+  await walk(wizard().step, ["No project", "Build", ...AGENT]);
+  await controller.settled();
+  expect(calls).toMatchObject([
+    { kind: "projectless", host: "build", input: { cwd: "", prompt: "go" } },
+  ]);
+  expect(opened).toEqual([["loose", undefined]]);
+  expect(last).toMatchObject({ projectId: null, hostId: "build" });
+  controller.createWorkspace();
+  const { step } = wizard();
+  if (step.kind !== "choice") throw Error("Expected projects");
+  expect(
+    (await step.items()).map((item) => [item.title, item.subtitle])[0],
+  ).toEqual(["No project", "A new folder the host makes · last used"]);
+  const host = await walk(step, ["No project"]);
+  if (host?.kind !== "choice") throw Error("Expected hosts");
+  expect((await host.items()).map((item) => item.title)).toEqual([
+    "Build",
+    "local",
+  ]);
+  hosts.projectless = new Set(["home"]);
+  controller.createProjectlessWorkspace();
+  await walk(wizard().step, AGENT);
+  await controller.settled();
+  expect(calls.at(-1)).toMatchObject({ kind: "projectless", host: "home" });
+});
+it("asks to update when no host can make a workspace with no project", async () => {
+  const { controller, wizard, hosts, notices } = setup();
+  hosts.projectless = new Set();
+  controller.createWorkspace();
+  expect(await walk(wizard().step, ["No project"])).toBeUndefined();
+  expect(notices).toEqual([
+    "Update the host to start a workspace with no project.",
+  ]);
+});
+it("continues a fork into a workspace with no project", async () => {
+  const { controller, calls } = setup();
+  await walk(
+    controller.seededWorkspaceStep({
+      provider: "codex",
+      model: "best",
+      modeId: null,
+      title: "Fork",
+      start: async () => ({ prompt: "continue", attachments: [] }),
+    }),
+    ["No project", "local"],
+  );
+  await controller.settled();
+  expect(calls).toMatchObject([
+    {
+      kind: "projectless",
+      host: "home",
+      input: { cwd: "", title: "Fork", prompt: "continue" },
     },
   ]);
 });

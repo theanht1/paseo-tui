@@ -31,8 +31,11 @@ export type WorkspaceRow = Pick<
   | "labels"
   | "pinnedAt"
 >;
+/** The order key of the workspaces outside any project; no project has this id. */
+export const NO_PROJECT_KEY = "no-project";
 export interface ProjectNode {
-  project: PaseoProject;
+  /** Null for the workspaces outside any project, of every host. */
+  project: PaseoProject | null;
   workspaces: readonly WorkspaceRow[];
 }
 /** A read-only provider subagent chat opened as its own tab (client-side only). */
@@ -76,28 +79,40 @@ export function tabWorkspaceId(tab: WorkspaceTab): string | null {
       ? tab.terminal.workspaceId
       : tab.workspaceId;
 }
-/** Projects (new ones last) and their workspaces (new ones first) in the stored order. */
+/** The node's key in stored orders and element ids. */
+export function projectKey(project: PaseoProject | null): string {
+  return project?.projectId ?? NO_PROJECT_KEY;
+}
+/**
+ * Projects (new ones last) and their workspaces (new ones first) in the stored order,
+ * then the workspaces outside any project, if any.
+ */
 export function projectTree(
   projects: readonly PaseoProject[],
   workspaces: readonly WorkspaceRow[],
   order: StoredOrder = NO_ORDER,
 ): ProjectNode[] {
-  return arrange(
-    projects,
-    order.projects,
-    (project) => project.projectId,
-    "append",
-  ).map((project) => ({
+  const node = (project: PaseoProject | null): ProjectNode => ({
     project,
     workspaces: arrange(
       workspaces.filter(
-        (workspace) => workspace.projectId === project.projectId,
+        (workspace) => workspace.projectId === (project?.projectId ?? null),
       ),
-      order.workspaces.get(project.projectId) ?? [],
+      order.workspaces.get(projectKey(project)) ?? [],
       (workspace) => workspace.id,
       "prepend",
     ),
-  }));
+  });
+  const loose = node(null);
+  return [
+    ...arrange(
+      projects,
+      order.projects,
+      (project) => project.projectId,
+      "append",
+    ).map(node),
+    ...(loose.workspaces.length ? [loose] : []),
+  ];
 }
 export function workspaceTabs(
   workspaceId: string | null,
@@ -160,16 +175,16 @@ export function workspaceMove(
 ): OrderChange | null {
   const node = projectOf(projects, workspaceId);
   if (!node) return null;
-  const projectKey = node.project.projectId;
+  const key = projectKey(node.project);
   const keys = moveKey(
     node.workspaces.map((workspace) => workspace.id),
     workspaceId,
     delta,
-    order.workspaces.get(projectKey) ?? [],
+    order.workspaces.get(key) ?? [],
   );
-  return keys && { kind: "workspaces", projectKey, keys };
+  return keys && { kind: "workspaces", projectKey: key, keys };
 }
-/** Moves the project holding `workspaceId` by `delta`. */
+/** Moves the project holding `workspaceId` by `delta`; No project always stays last. */
 export function projectMove(
   projects: readonly ProjectNode[],
   order: StoredOrder,
@@ -177,9 +192,9 @@ export function projectMove(
   delta: number,
 ): OrderChange | null {
   const node = projectOf(projects, workspaceId);
-  if (!node) return null;
+  if (!node?.project) return null;
   const keys = moveKey(
-    projects.map(({ project }) => project.projectId),
+    projects.flatMap(({ project }) => (project ? [project.projectId] : [])),
     node.project.projectId,
     delta,
     order.projects,

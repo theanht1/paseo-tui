@@ -1,4 +1,5 @@
 import stringWidth from "fast-string-width";
+import type { ManagementSnapshot } from "./management-controller.js";
 
 const HELP = "? shortcuts";
 const SEPARATOR = " · ";
@@ -48,6 +49,16 @@ export interface StatusLabelInput {
   filter?: string | null;
 }
 /** The status bar's left text: the most urgent message, else the connection label. */
+/** What the management controller is busy with, or why its last operation failed. */
+export function operationStatus({ overlay, operation }: ManagementSnapshot): {
+  running: boolean;
+  text: string | null;
+} {
+  if (overlay.kind === "confirm-archive" && overlay.check.kind === "checking")
+    return { running: true, text: "Checking what would be lost… · Esc cancel" };
+  if (operation.kind === "idle") return { running: false, text: null };
+  return { running: operation.kind === "running", text: operation.message };
+}
 export function statusLabel(input: StatusLabelInput): string {
   if (input.quitPending) return "Press Ctrl+C again to quit";
   if (input.notice) return input.notice;

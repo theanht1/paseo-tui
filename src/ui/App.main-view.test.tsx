@@ -93,7 +93,6 @@ function closing() {
     closeTab: async (tab) => {
       closed.push(tab.key);
     },
-    archiveWorkspace: async () => {},
   };
   return { closed, management };
 }
@@ -512,7 +511,6 @@ it("keeps main view when the shown other closes next to a terminal", async () =>
     closeTab: async (tab) => {
       closed.push(tab.key);
     },
-    archiveWorkspace: async () => {},
   };
   const { app, test } = await start(
     {},

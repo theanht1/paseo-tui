@@ -147,6 +147,7 @@ test("captures management capabilities once and forwards terminal rename errors"
     thinking: false,
     workspace: true,
     terminal: true,
+    projectless: false,
   });
   await expect(adapter.renameTerminal("t", "Name")).rejects.toThrow(
     "Rename denied",

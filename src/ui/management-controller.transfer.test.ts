@@ -1,7 +1,7 @@
 import type { PaseoProject } from "@getpaseo/client";
 import { describe, expect, it } from "vitest";
 import type { CheckoutPort } from "../connection/ports.js";
-import { agent } from "../test/fixtures.js";
+import { agent, NO_TRANSFER_API } from "../test/fixtures.js";
 import type { CommandStep } from "./command-center/registry.js";
 import { createManagementController } from "./management-controller.js";
 import {
@@ -64,6 +64,7 @@ function setup(
     push: async () => {},
   };
   const api: ManagementApi = {
+    archives: NO_TRANSFER_API.archives,
     async createWorkspace(options) {
       sources.push(options.source);
       await worktreeReady;
@@ -83,7 +84,6 @@ function setup(
     archiveAgent: async (id) => {
       log.push(`archive ${id}`);
     },
-    archiveWorkspace: async () => {},
     killTerminal: async () => {},
     branches: async () => ({ branches: ["main"], baseRef: "main" }),
     projects: { add: null, remove: null, directories: async () => [] },

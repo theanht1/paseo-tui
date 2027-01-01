@@ -706,6 +706,12 @@ export const BINDINGS: readonly Binding[] = [
     description: "Session history",
   },
   {
+    keys: "Ctrl-Z",
+    modes: ["normal"],
+    action: { type: "workspace.undoArchive" },
+    description: "Undo the last workspace archive",
+  },
+  {
     keys: "u",
     modes: ["normal"],
     context: "pane",

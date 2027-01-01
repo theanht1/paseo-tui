@@ -55,7 +55,6 @@ it("creates a project worktree with the requested initial agent and creates tabs
     renameWorkspace: async (id, title) => {
       calls.push({ id, title });
     },
-    archiveWorkspace: async () => {},
     archiveAgent: async () => {},
     killTerminal: async () => {},
     renameAgent: async () => {},
@@ -149,7 +148,6 @@ it("blocks unsupported operations before RPC and rejects blank names", async () 
     renameWorkspace: async () => {
       calls++;
     },
-    archiveWorkspace: async () => {},
     archiveAgent: async () => {},
     killTerminal: async () => {},
     renameAgent: async () => {},
@@ -207,7 +205,6 @@ it("archives agent tabs and kills terminal tabs, gating terminals before RPC", a
     renameWorkspace: async () => {},
     renameAgent: async () => {},
     renameTerminal: async () => {},
-    archiveWorkspace: async () => {},
     archiveAgent: async (id) => {
       calls.push(`archive:${id}`);
     },
@@ -255,21 +252,25 @@ it("archives the exact workspace and blocks unsupported workspace archive before
     renameTerminal: async () => {},
     archiveAgent: async () => {},
     killTerminal: async () => {},
-    archiveWorkspace: async (id) => {
-      calls.push(id);
+    archives: {
+      ...NO_TRANSFER_API.archives,
+      archive: async (id, { force }) => {
+        calls.push(force ? `${id} force` : id);
+        return { kind: "archived", leftBehind: null };
+      },
     },
   };
   await createWorkspaceActions(api, {
     create: true,
     workspace: true,
     terminal: true,
-  }).archiveWorkspace(workspace);
+  }).archiveWorkspace(workspace, { force: false });
   await expect(
     createWorkspaceActions(api, {
       create: true,
       workspace: false,
       terminal: true,
-    }).archiveWorkspace(workspace),
+    }).archiveWorkspace(workspace, { force: false }),
   ).rejects.toThrow(/Update/);
   expect(calls).toEqual(["w"]);
 });
@@ -287,7 +288,6 @@ it("lists base branches for the project root with the default first", async () =
       workspaceId: "w",
     }),
     renameWorkspace: async () => {},
-    archiveWorkspace: async () => {},
     archiveAgent: async () => {},
     killTerminal: async () => {},
     renameAgent: async () => {},
@@ -321,7 +321,6 @@ it("opens a file by creating a named terminal in the workspace that runs the edi
       return { id: "t", name: options?.name ?? "", cwd: "/tree", workspaceId };
     },
     renameWorkspace: async () => {},
-    archiveWorkspace: async () => {},
     archiveAgent: async () => {},
     killTerminal: async () => {},
     renameAgent: async () => {},
@@ -374,8 +373,16 @@ it("adds and removes projects through the host, asking for an update when it can
       throw Error("Unexpected");
     },
     renameWorkspace: async () => {},
-    archiveWorkspace: async (id) => {
-      calls.push(["archive", id]);
+    archives: {
+      ...NO_TRANSFER_API.archives,
+      archive: async (id, { force }) => {
+        calls.push(["archive", id, ...(force ? ["force"] : [])]);
+        return {
+          kind: "archived",
+          leftBehind:
+            id === "tree" ? { path: "/trees/tree", reason: "busy" } : null,
+        };
+      },
     },
     archiveAgent: async () => {},
     killTerminal: async () => {},
@@ -395,13 +402,19 @@ it("adds and removes projects through the host, asking for an update when it can
     "/src/app",
   );
   // Each workspace archives first: the daemon deletes Paseo worktrees only on workspace archive.
-  await actions.removeProject(project, [
-    { ...workspace, id: "tree" },
-    { ...workspace, id: "main", workspaceDirectory: "/repo" },
-  ]);
+  const tree = { ...workspace, id: "tree" };
+  const removal = await actions.removeProject(
+    project,
+    [tree, { ...workspace, id: "main", workspaceDirectory: "/repo" }],
+    new Set(["tree"]),
+  );
+  expect(removal).toEqual({
+    kind: "removed",
+    leftBehind: [{ workspace: tree, path: "/trees/tree", reason: "busy" }],
+  });
   expect(calls).toEqual([
     ["add", "/src/app"],
-    ["archive", "tree"],
+    ["archive", "tree", "force"],
     ["archive", "main"],
     ["remove", "p"],
   ]);
@@ -410,7 +423,9 @@ it("adds and removes projects through the host, asking for an update when it can
     "Update the Paseo daemon to use adding projects (projectAdd).",
   );
   calls.length = 0;
-  await expect(old.removeProject(project, [workspace])).rejects.toThrow(
+  await expect(
+    old.removeProject(project, [workspace], new Set()),
+  ).rejects.toThrow(
     "Update the Paseo daemon to use removing projects (projectRemove).",
   );
   expect(calls).toEqual([]);
@@ -432,7 +447,6 @@ it("gives a new workspace's first agent the fork's chat history", async () => {
         throw Error("Unexpected");
       },
       renameWorkspace: async () => {},
-      archiveWorkspace: async () => {},
       archiveAgent: async () => {},
       killTerminal: async () => {},
       renameAgent: async () => {},
@@ -470,7 +484,6 @@ function titleRecorder() {
       throw Error("Unexpected");
     },
     renameWorkspace: async () => {},
-    archiveWorkspace: async () => {},
     archiveAgent: async () => {},
     killTerminal: async () => {},
     renameAgent: async () => {},
@@ -524,7 +537,6 @@ function filesApi(files: ManagementApi["files"]): ManagementApi {
       throw Error("Unexpected");
     },
     renameWorkspace: async () => {},
-    archiveWorkspace: async () => {},
     archiveAgent: async () => {},
     killTerminal: async () => {},
     renameAgent: async () => {},
@@ -533,7 +545,13 @@ function filesApi(files: ManagementApi["files"]): ManagementApi {
     projects: NO_PROJECTS,
   };
 }
-const ALL = { create: true, thinking: true, workspace: true, terminal: true };
+const ALL = {
+  create: true,
+  thinking: true,
+  workspace: true,
+  terminal: true,
+  projectless: true,
+};
 
 it("reads and removes a file on the workspace's host", async () => {
   const removed: string[] = [];
@@ -561,4 +579,131 @@ it("asks for a daemon update when the host has no file access", async () => {
   await expect(
     actions.removeHostFile(workspace, "/tmp", "a.md"),
   ).rejects.toThrow("Update the Paseo daemon");
+});
+
+function apiWith(overrides: Partial<ManagementApi>): ManagementApi {
+  const unexpected = async (): Promise<never> => {
+    throw Error("Unexpected");
+  };
+  return {
+    ...NO_TRANSFER_API,
+    createWorkspace: unexpected,
+    createAgent: unexpected,
+    createTerminal: unexpected,
+    renameWorkspace: unexpected,
+    renameAgent: unexpected,
+    renameTerminal: unexpected,
+    archiveAgent: unexpected,
+    killTerminal: unexpected,
+    branches: unexpected,
+    projects: NO_PROJECTS,
+    ...overrides,
+  };
+}
+it("keeps the project when one of its archives is blocked or undone", async () => {
+  const removed: string[] = [];
+  const projects: ProjectPort = {
+    ...NO_PROJECTS,
+    remove: async (id) => {
+      removed.push(id);
+    },
+  };
+  const removal = (archives: ManagementApi["archives"]) =>
+    createWorkspaceActions(apiWith({ projects, archives }), ALL).removeProject(
+      project,
+      [workspace],
+      new Set(),
+    );
+  expect(
+    await removal({
+      ...NO_TRANSFER_API.archives,
+      archive: async () => ({ kind: "blocked", warnings: [] }),
+    }),
+  ).toEqual({ kind: "blocked", leftBehind: [] });
+  await expect(
+    removal({
+      ...NO_TRANSFER_API.archives,
+      archive: async () => ({ kind: "canceled" }),
+    }),
+  ).rejects.toThrow("Archiving Worktree was undone; the project stays");
+  expect(removed).toEqual([]);
+});
+it("inspects the set at once and keeps only what would lose something", async () => {
+  const asked: (readonly string[])[] = [];
+  const other = { ...workspace, id: "x" };
+  const warning = { message: "1 uncommitted file" };
+  const inspecting = createWorkspaceActions(
+    apiWith({
+      archives: {
+        ...NO_TRANSFER_API.archives,
+        inspect: async (ids) => {
+          asked.push(ids);
+          return new Map([
+            ["w", [warning]],
+            ["x", []],
+          ]);
+        },
+      },
+    }),
+    ALL,
+  );
+  expect(await inspecting.inspectArchive([workspace, other])).toEqual({
+    warned: [{ workspace, warnings: [warning] }],
+    unchecked: [],
+    offline: [],
+  });
+  expect(asked).toEqual([["w", "x"]]);
+  const old = createWorkspaceActions(apiWith({}), ALL);
+  expect(await old.inspectArchive([workspace])).toEqual({
+    warned: [],
+    unchecked: [workspace],
+    offline: [],
+  });
+});
+it("undoes an archive only on a host that can", async () => {
+  const undone: string[] = [];
+  const able = createWorkspaceActions(
+    apiWith({
+      archives: {
+        ...NO_TRANSFER_API.archives,
+        undo: async (id) => {
+          undone.push(id);
+        },
+      },
+    }),
+    ALL,
+  );
+  expect(able.canUndoArchive(workspace)).toBe(true);
+  await able.undoArchive(workspace);
+  expect(undone).toEqual(["w"]);
+  const old = createWorkspaceActions(apiWith({}), ALL);
+  expect(old.canUndoArchive(workspace)).toBe(false);
+  await expect(old.undoArchive(workspace)).rejects.toThrow(
+    "Update the Paseo daemon to use undoing an archive (workspaceArchiveUndo).",
+  );
+});
+it("creates a workspace with no project in a folder the host manages", async () => {
+  const created: unknown[] = [];
+  const api = apiWith({
+    createWorkspace: async (options) => {
+      created.push(options);
+      return { workspace, agent: null };
+    },
+  });
+  await createWorkspaceActions(api, ALL).createProjectlessWorkspace({
+    ...input,
+    cwd: "",
+  });
+  expect(created).toMatchObject([
+    {
+      source: { kind: "managed_directory" },
+      title: "Agent",
+      agent: { cwd: "", prompt: "hello" },
+    },
+  ]);
+  const old = createWorkspaceActions(api, { ...ALL, projectless: false });
+  expect(old.supportsNoProject()).toBe(false);
+  await expect(old.createProjectlessWorkspace(input)).rejects.toThrow(
+    "Update the Paseo daemon to use workspaces with no project (projectlessWorkspaces).",
+  );
 });

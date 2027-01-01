@@ -68,20 +68,21 @@ export function createWorkspaceDirectory(api: DirectoryApi) {
    */
   const removed = new Map<string, number>();
   let fetches = 0;
+  function drop(id: string) {
+    removed.set(id, fetches);
+    snapshot = {
+      ...snapshot,
+      workspaces: snapshot.workspaces.filter((row) => row.id !== id),
+      terminals: snapshot.terminals.filter((row) => row.workspaceId !== id),
+    };
+    emitter.notify();
+  }
   const stops = [
     api.projects.subscribe(refresh),
     api.workspaces.subscribe((update) => {
       if (closed) return;
       if (update.kind === "remove") {
-        removed.set(update.id, fetches);
-        snapshot = {
-          ...snapshot,
-          workspaces: snapshot.workspaces.filter((row) => row.id !== update.id),
-          terminals: snapshot.terminals.filter(
-            (row) => row.workspaceId !== update.id,
-          ),
-        };
-        emitter.notify();
+        drop(update.id);
       } else if (update.kind === "upsert") {
         removed.delete(update.workspace.id);
       }
@@ -164,6 +165,8 @@ export function createWorkspaceDirectory(api: DirectoryApi) {
     subscribe: emitter.subscribe,
     load,
     resync: load,
+    /** Hides an archived workspace at once, until the daemon lists it again. */
+    drop,
     async close() {
       closed = true;
       clearInterval(timer);

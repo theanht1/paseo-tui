@@ -151,6 +151,11 @@ export function rankCommands(
   }));
 }
 
+export interface ConfirmQuestion {
+  text: string;
+  /** Lines below the question, scrolled when there are many. */
+  details: readonly string[];
+}
 export type CommandStep =
   | {
       kind: "readOnly";
@@ -206,6 +211,6 @@ export type CommandStep =
       kind: "confirm";
       title: string;
       /** The question, loaded first (e.g. a count); `y` waits for it. */
-      prepare?(): Promise<string>;
+      prepare?(): Promise<string | ConfirmQuestion>;
       confirm(): void;
     };

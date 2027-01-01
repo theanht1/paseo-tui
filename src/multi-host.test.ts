@@ -114,7 +114,23 @@ function host(
         calls.push(
           `${id}.removeProject(${p.projectId}, ${workspaces.map((w) => w.id).join(" ")})`,
         );
+        return { kind: "removed", leftBehind: [] };
       },
+      inspectArchive: async (workspaces) => {
+        calls.push(
+          `${id}.inspectArchive(${workspaces.map((w) => w.id).join(" ")})`,
+        );
+        return {
+          warned: workspaces.map((workspace) => ({
+            workspace,
+            warnings: [{ message: `${id} loses ${workspace.id}` }],
+          })),
+          unchecked: [],
+          offline: [],
+        };
+      },
+      canUndoArchive: () => true,
+      undoArchive: record("undoArchive"),
       baseBranches: unexpected,
       createWorkspace: unexpected,
       createAgent: unexpected,
@@ -123,7 +139,12 @@ function host(
       renameWorkspace: record("renameWorkspace"),
       renameTab: record("renameTab"),
       closeTab: record("closeTab"),
-      archiveWorkspace: record("archiveWorkspace"),
+      archiveWorkspace: async (workspace, { force }) => {
+        calls.push(
+          `${id}.archiveWorkspace(${workspace.id}${force ? ", force" : ""})`,
+        );
+        return { kind: "archived", leftBehind: null };
+      },
     },
     agentsPort: {
       providers: unexpected,
@@ -310,7 +331,7 @@ it("sends a merged project's actions to its host when only one host is connected
   await expect(multi.management.baseBranches(project)).rejects.toThrow(
     "Unexpected",
   );
-  await multi.management.removeProject(project, [w1]);
+  await multi.management.removeProject(project, [w1], new Set());
   expect(calls).toEqual(["home.removeProject(p1, w1)"]);
 });
 it("lists base branches for New workspace › Worktree when only one host is connected", async () => {
@@ -348,7 +369,7 @@ it("sends each action to the host that owns its workspace, agent or terminal", a
   const { multi, calls } = setup();
   const [w1, w2] = multi.directory.getSnapshot().workspaces;
   if (!w1 || !w2) throw Error("missing workspaces");
-  await multi.management.archiveWorkspace(w2);
+  await multi.management.archiveWorkspace(w2, { force: true });
   await multi.management.renameWorkspace(w1, "x");
   await multi.management.closeTab({
     kind: "agent",
@@ -361,9 +382,10 @@ it("sends each action to the host that owns its workspace, agent or terminal", a
   await multi.management.removeProject(
     multi.directory.getSnapshot().projects[0] as PaseoProject,
     [w1, w2],
+    new Set(),
   );
   expect(calls).toEqual([
-    "build.archiveWorkspace(w2)",
+    "build.archiveWorkspace(w2, force)",
     'home.renameWorkspace(w1, "x")',
     "build.closeTab(agent:a2)",
     'home.clearAttention("a1")',
@@ -527,9 +549,9 @@ it("fails actions on an offline host fast and skips it in refreshes and history"
   const { multi, calls } = setup({ status });
   const w2 = multi.directory.getSnapshot().workspaces[1];
   if (!w2) throw Error("missing workspace");
-  await expect(multi.management.archiveWorkspace(w2)).rejects.toThrow(
-    "Build is offline",
-  );
+  await expect(
+    multi.management.archiveWorkspace(w2, { force: false }),
+  ).rejects.toThrow("Build is offline");
   await expect(multi.clearAttention("a2")).rejects.toThrow("Build is offline");
   multi.focus("w2");
   await expect(multi.management.directories("app")).rejects.toThrow(
@@ -677,12 +699,12 @@ it("sends project actions to an online host and fails fast when every owner is o
     "local is offline",
   );
   await expect(
-    multi.management.removeProject(project, [w1, w2]),
+    multi.management.removeProject(project, [w1, w2], new Set()),
   ).rejects.toThrow("local is offline");
   expect(calls).toEqual([]);
   localStatus.set({ status: "connected" });
   await expect(
-    multi.management.removeProject(project, [w1, w2]),
+    multi.management.removeProject(project, [w1, w2], new Set()),
   ).rejects.toThrow("Build is offline");
   expect(calls).toEqual(["home.removeProject(p1, w1)"]);
   localStatus.set(DROPPED);
@@ -1110,4 +1132,56 @@ it("offers each host's own workspaces when editing its schedules", () => {
       .hosts()
       .map((entry) => entry.newAgents?.().workspaces.map(({ key }) => key)),
   ).toEqual([["w1"], ["w2"]]);
+});
+
+it("asks each owner what its workspaces would lose, leaving out an offline host", async () => {
+  const status = connection({ status: "connected" });
+  const { multi, calls } = setup({ status });
+  const [w1, w2] = multi.directory.getSnapshot().workspaces;
+  if (!w1 || !w2) throw Error("missing workspaces");
+  const both = await multi.management.inspectArchive([w1, w2]);
+  expect(calls).toEqual([
+    "home.inspectArchive(w1)",
+    "build.inspectArchive(w2)",
+  ]);
+  expect(
+    both.warned.map(({ workspace, warnings }) => [
+      workspace.id,
+      warnings[0]?.message,
+    ]),
+  ).toEqual([
+    ["w1", "home loses w1"],
+    ["w2", "build loses w2"],
+  ]);
+  status.set(DROPPED);
+  expect(await multi.management.inspectArchive([w1, w2])).toMatchObject({
+    warned: [{ workspace: { id: "w1" } }],
+    offline: ["Build"],
+  });
+  await expect(multi.management.inspectArchive([w2])).rejects.toThrow(
+    "Build is offline",
+  );
+});
+it("undoes an archive on its host after the row is gone and the host reconnected", async () => {
+  const { multi, hosts, local, calls } = setup();
+  const w2 = multi.directory.getSnapshot().workspaces[1];
+  if (!w2) throw Error("missing workspace");
+  await multi.management.archiveWorkspace(w2, { force: false });
+  hosts.set([local]);
+  await expect(multi.management.undoArchive(w2)).rejects.toThrow(
+    "not connected",
+  );
+  hosts.set([
+    local,
+    host("build", {
+      agents: [],
+      directory: { projects: [], workspaces: [], terminals: [] },
+      calls,
+    }),
+  ]);
+  await multi.management.undoArchive(w2);
+  expect(calls).toEqual([
+    "build.archiveWorkspace(w2)",
+    "build.undoArchive(w2)",
+  ]);
 });

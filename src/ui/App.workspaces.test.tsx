@@ -371,7 +371,6 @@ it("spins in the status bar while an operation runs", async () => {
     },
     renameWorkspace: () => renamed,
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
   const { app, test } = await setup(
@@ -418,7 +417,6 @@ it("runs workspace and tab rename from shortcuts and the mouse Apply button", as
       names.push({ kind: "workspace", id: workspace.id, name });
     },
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async (tab, name) => {
       names.push({ kind: "tab", id: tab.key, name });
     },
@@ -498,7 +496,6 @@ it("creates a workspace through project and model configuration, then creates an
     },
     renameWorkspace: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
   const { app } = await setup(
@@ -608,7 +605,6 @@ it("creates a new tab instantly from the current agent's config, activates it an
     },
     renameWorkspace: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
   const { app, agentsPort } = await setup(
@@ -716,7 +712,6 @@ it("creates a terminal with keyboard and renames it through its mouse menu", asy
     },
     renameWorkspace: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async (tab, title) => {
       renamed.push(`${tab.key}:${title}`);
     },
@@ -966,7 +961,6 @@ it("shares the persisted thinking selection across new-workspace and new-agent-t
     },
     renameWorkspace: async () => {},
     closeTab: async () => {},
-    archiveWorkspace: async () => {},
     renameTab: async () => {},
   };
   const { app, test, agentsPort } = await setup(
@@ -1059,7 +1053,6 @@ it("confirms tab closure through ZQ and mouse buttons, and keeps canceled tabs o
     closeTab: async (tab) => {
       closed.push(tab.key);
     },
-    archiveWorkspace: async () => {},
   };
   const { app, test } = await setup(
     agents.map((value) => ({
@@ -1184,8 +1177,14 @@ it("cancels a workspace archive from the confirmation by click or n", async () =
     renameWorkspace: async () => {},
     renameTab: async () => {},
     closeTab: async () => {},
+    inspectArchive: async (workspaces) => ({
+      warned: [],
+      unchecked: workspaces,
+      offline: [],
+    }),
     archiveWorkspace: async (workspace) => {
       archived.push(workspace.id);
+      return { kind: "archived", leftBehind: null };
     },
   };
   const { app, test } = await setup(
@@ -1245,11 +1244,18 @@ it("archives a workspace from its context menu without waiting for a directory e
     renameWorkspace: async () => {},
     renameTab: async () => {},
     closeTab: async () => {},
+    inspectArchive: async (workspaces) => ({
+      warned: [],
+      unchecked: workspaces,
+      offline: [],
+    }),
     archiveWorkspace: async (workspace) => {
       archived.push(workspace.id);
+      removeWorkspace(workspace.id);
+      return { kind: "archived", leftBehind: null };
     },
   };
-  const { app, test, ports } = await setup(
+  const { app, test, ports, removeWorkspace } = await setup(
     agents,
     24,
     false,

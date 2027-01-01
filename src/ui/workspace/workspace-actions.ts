@@ -9,10 +9,13 @@ import type {
 } from "@getpaseo/client";
 import type {
   AgentFeaturesPort,
+  ArchiveOutcome,
   CheckoutPort,
   ForkAttachment,
   HostFilesPort,
   ProjectPort,
+  WorkspaceArchivePort,
+  WorkspaceArchiveWarning,
 } from "../../connection/ports.js";
 import type { CreateAgentInput } from "../../state/ports.js";
 import { newAgentFeatureValues } from "../agent/new-agent-features.js";
@@ -25,6 +28,7 @@ export interface ManagementCapabilities {
   thinking?: boolean;
   workspace: boolean;
   terminal: boolean;
+  projectless?: boolean;
 }
 export type WorkspacePlacement =
   | { kind: "local" }
@@ -36,6 +40,29 @@ export interface BaseBranches {
 export interface CreatedWorkspace {
   workspace: WorkspaceRow;
   agent: PaseoAgent | null;
+}
+/** What archiving a set of workspaces together would lose. */
+export interface ArchiveInspection {
+  /** Only the workspaces that would lose something. */
+  warned: readonly {
+    workspace: WorkspaceRow;
+    warnings: readonly WorkspaceArchiveWarning[];
+  }[];
+  /** Workspaces on hosts too old to say. */
+  unchecked: readonly WorkspaceRow[];
+  /** Hosts that are offline, by name; their workspaces were not looked at. */
+  offline: readonly string[];
+}
+/** A workspace folder the host could not delete. */
+export interface LeftBehind {
+  workspace: WorkspaceRow;
+  path: string;
+  reason: string;
+}
+export interface RemoveOutcome {
+  /** `blocked`: something changed after the check, and the project stays. */
+  kind: "removed" | "blocked";
+  leftBehind: readonly LeftBehind[];
 }
 export interface ManagementApi {
   createWorkspace(
@@ -54,7 +81,7 @@ export interface ManagementApi {
   renameAgent(id: string, title: string): Promise<void>;
   renameTerminal(id: string, title: string): Promise<void>;
   archiveAgent(id: string): Promise<void>;
-  archiveWorkspace(id: string): Promise<void>;
+  archives: WorkspaceArchivePort;
   killTerminal(id: string): Promise<void>;
   /** Branch names of the repository at `cwd` and the daemon-reported base ref. */
   branches(
@@ -276,27 +303,88 @@ export function createWorkspaceActions(
      * Archives each of the project's workspaces first, as Archive workspace does: the
      * daemon deletes a workspace's Paseo worktree on that archive, but removing the
      * project alone leaves worktrees on disk. The main checkout is never deleted.
+     * `confirmed` are the workspaces whose losses the user accepted.
      */
     async removeProject(
       project: PaseoProject,
       workspaces: readonly WorkspaceRow[],
-    ) {
+      confirmed: ReadonlySet<string>,
+    ): Promise<RemoveOutcome> {
       const remove = api.projects.remove;
       if (!remove) throw updateRequired("removing projects (projectRemove)");
       requireCapability(
         capabilities.workspace,
         "workspace archiving (workspaceMultiplicity)",
       );
-      for (const workspace of workspaces)
-        await api.archiveWorkspace(workspace.id);
+      const leftBehind: LeftBehind[] = [];
+      for (const workspace of workspaces) {
+        const outcome = await api.archives.archive(workspace.id, {
+          force: confirmed.has(workspace.id),
+        });
+        if (outcome.kind === "blocked") return { kind: "blocked", leftBehind };
+        if (outcome.kind === "canceled")
+          throw Error(
+            `Archiving ${workspace.title || workspace.name} was undone; the project stays`,
+          );
+        if (outcome.leftBehind)
+          leftBehind.push({ workspace, ...outcome.leftBehind });
+      }
       await remove(project.projectId);
+      return { kind: "removed", leftBehind };
     },
-    async archiveWorkspace(workspace: WorkspaceRow) {
+    /** Judges the workspaces together: a shared worktree goes only with its last one. */
+    async inspectArchive(
+      workspaces: readonly WorkspaceRow[],
+    ): Promise<ArchiveInspection> {
+      const inspect = api.archives.inspect;
+      if (!workspaces.length) return { warned: [], unchecked: [], offline: [] };
+      if (!inspect) return { warned: [], unchecked: workspaces, offline: [] };
+      const found = await inspect(workspaces.map(({ id }) => id));
+      return {
+        warned: workspaces.flatMap((workspace) => {
+          const warnings = found.get(workspace.id) ?? [];
+          return warnings.length ? [{ workspace, warnings }] : [];
+        }),
+        unchecked: [],
+        offline: [],
+      };
+    },
+    /** `force` accepts what the archive loses: uncommitted files are deleted for good. */
+    async archiveWorkspace(
+      workspace: WorkspaceRow,
+      options: { force: boolean },
+    ): Promise<ArchiveOutcome> {
       requireCapability(
         capabilities.workspace,
         "workspace archiving (workspaceMultiplicity)",
       );
-      await api.archiveWorkspace(workspace.id);
+      return api.archives.archive(workspace.id, options);
+    },
+    canUndoArchive(_workspace: WorkspaceRow): boolean {
+      return api.archives.undo !== null;
+    },
+    async undoArchive(workspace: WorkspaceRow) {
+      if (!api.archives.undo)
+        throw updateRequired("undoing an archive (workspaceArchiveUndo)");
+      await api.archives.undo(workspace.id);
+    },
+    supportsNoProject: () => capabilities.projectless === true,
+    /** A workspace in a folder the host makes for it, outside any project. */
+    async createProjectlessWorkspace(input: CreateAgentInput) {
+      requireCapability(
+        capabilities.projectless === true,
+        "workspaces with no project (projectlessWorkspaces)",
+      );
+      requireCapability(
+        capabilities.create,
+        "workspace creation (creationLifecycle)",
+      );
+      checkThinking(input);
+      return api.createWorkspace({
+        source: { kind: "managed_directory" },
+        agent: agentOptions(input),
+        ...(input.title ? { title: input.title } : {}),
+      });
     },
   };
 }
@@ -312,6 +400,7 @@ export function managementApi(
     | "checkout"
     | "forkContext"
     | "files"
+    | "archives"
   >,
 ): ManagementApi {
   return {
@@ -344,9 +433,6 @@ export function managementApi(
     },
     async archiveAgent(id) {
       await api.agents.ref(id).archive();
-    },
-    async archiveWorkspace(id) {
-      await api.workspaces.ref(id).archive();
     },
     async killTerminal(id) {
       await api.terminals.ref(id).kill();
