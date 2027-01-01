@@ -9,6 +9,7 @@ import {
   NO_SELECTION,
   queueHint,
   queueRows,
+  sentSelection,
   targetItem,
 } from "./queue-view.js";
 
@@ -172,6 +173,16 @@ describe("queue selection", () => {
       listedSelection(mixed, { selectedId: "own", confirming: "gone" }),
     ).toEqual({ selectedId: "own", confirming: null });
   });
+  it("sends the selection along with the message it is at or before", () => {
+    const at = (selectedId: string | null) =>
+      sentSelection(mixed, { selectedId, confirming: null }, "other").sent;
+    expect([at("sending"), at("other")]).toEqual([true, true]);
+    expect([at("own"), at("gone"), at(null)]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
   it("falls back to the oldest when none qualifies, so its refusal is shown", () => {
     expect(targetItem([sending], null)?.id).toBe("sending");
     expect(targetItem([other], null, true)?.id).toBe("other");
@@ -193,6 +204,15 @@ describe("queue hint", () => {
     expect(queueHint(ready, "q2", label)).toBe(
       "Ctrl-O again removes this multi-line message",
     );
+  });
+  it("says first when a message just sent may not have arrived", () => {
+    const old = { paused: true, error: "timed out" };
+    expect(queueHint({ ...old, unaccepted: "waiting" }, null, label)).toContain(
+      "you can keep typing",
+    );
+    expect(
+      queueHint({ ...old, unaccepted: "unconfirmed" }, null, label),
+    ).toContain("Enter tries again");
   });
   it("says when the list may be out of date, even while paused", () => {
     expect(queueHint({ paused: true, error: "timed out" }, null, label)).toBe(

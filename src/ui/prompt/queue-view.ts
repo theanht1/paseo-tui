@@ -71,6 +71,8 @@ export function moveSelection(
 }
 export interface QueueSelection {
   selectedId: string | null;
+  /** The user sent the selected message, so it is expected to leave the queue. */
+  sent?: boolean;
   /** A multi-line message the remove key was pressed on once. */
   confirming: string | null;
 }
@@ -92,10 +94,22 @@ export function listedSelection(
   const keep = (id: string | null) => (id && isListed(items, id) ? id : null);
   const selectedId = keep(selection.selectedId);
   const confirming = keep(selection.confirming);
-  return selectedId === selection.selectedId &&
-    confirming === selection.confirming
+  if (selectedId !== selection.selectedId) return { selectedId, confirming };
+  return confirming === selection.confirming
     ? selection
-    : { selectedId, confirming };
+    : { ...selection, confirming };
+}
+/** The selection while `lastId` and every message before it are being sent. */
+export function sentSelection(
+  items: readonly PaseoAgentQueueItem[],
+  selection: QueueSelection,
+  lastId: string,
+): QueueSelection {
+  const ids = items.map((item) => item.id);
+  const sent = ids.slice(0, ids.indexOf(lastId) + 1);
+  return selection.selectedId && sent.includes(selection.selectedId)
+    ? { ...selection, sent: true }
+    : selection;
 }
 /**
  * The message queue keys act on: the selected one, else the oldest still waiting
@@ -117,17 +131,25 @@ export function targetItem(
   );
 }
 /**
- * The line under the queue: its keys, how to resume a paused queue, why the list
+ * The line under the queue: its keys, what became of a message just sent, how to resume a paused queue, why the list
  * may be old, or that a multi-line message (`confirming`) needs the remove key again.
  */
 export function queueHint(
-  { paused, error }: Pick<AgentQueueSnapshot, "paused" | "error">,
+  {
+    paused,
+    error,
+    unaccepted,
+  }: Pick<AgentQueueSnapshot, "paused" | "error" | "unaccepted">,
   confirming: string | null,
   shortcut: (action: Action) => string | null,
 ): string {
   const remove = shortcut({ type: "queue.remove" });
   if (confirming)
     return `${remove ?? "Remove"} again removes this multi-line message`;
+  if (unaccepted === "waiting")
+    return "Waiting for the host to accept your message · you can keep typing";
+  if (unaccepted === "unconfirmed")
+    return "The host may not have your message · Enter tries again, never twice";
   if (error) return `Queue not up to date · ${error}`;
   if (paused) return "Queue paused · Enter to resume";
   const up = shortcut({ type: "queue.select", delta: -1 });

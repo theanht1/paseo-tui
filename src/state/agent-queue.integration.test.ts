@@ -74,7 +74,6 @@ async function prompts(handle: Handle) {
 /** The agent's queue, read for as long as the test runs. */
 async function watch(queues: typeof session.queues, agentId: string) {
   const queue = queues.forAgent(agentId);
-  // The client (0.23.2) can drop a change that arrives right behind the first read's answer.
   await new Promise<void>((answered) => {
     cleanups.push(queue.subscribe(answered));
   });
@@ -135,11 +134,22 @@ it("takes a queued message back off the host", async () => {
 async function startProxy(target: string) {
   const [host, targetPort] = target.split(":");
   const sockets = new Set<Socket>();
+  let answers: "pass" | "drop" | { batchMs: number } = "pass";
   let server: Server | null = null;
   let port = 0;
   async function start() {
     const next = createServer((client) => {
       const upstream = createConnection(Number(targetPort), host);
+      const batch: Buffer[] = [];
+      upstream.on("data", (chunk: Buffer) => {
+        if (answers === "pass") client.write(chunk);
+        else if (answers !== "drop" && batch.push(chunk) === 1)
+          setTimeout(
+            () => client.write(Buffer.concat(batch.splice(0))),
+            answers.batchMs,
+          );
+      });
+      client.pipe(upstream);
       for (const [from, to] of [
         [client, upstream],
         [upstream, client],
@@ -150,7 +160,6 @@ async function startProxy(target: string) {
           sockets.delete(from);
           to.destroy();
         });
-        from.pipe(to);
       }
     });
     await new Promise<void>((ok, fail) =>
@@ -171,7 +180,15 @@ async function startProxy(target: string) {
     await closed;
   }
   await start();
-  return { host: `127.0.0.1:${port}`, start, cut };
+  return {
+    host: `127.0.0.1:${port}`,
+    start,
+    cut,
+    /** What becomes of the daemon's answers; requests always pass. */
+    answer(next: typeof answers) {
+      answers = next;
+    },
+  };
 }
 
 it("reads the queue again after the host reconnects", async () => {
@@ -191,4 +208,85 @@ it("reads the queue again after the host reconnects", async () => {
   await proxy.start();
   await expect.poll(texts, { timeout: 40000 }).toEqual(["meanwhile"]);
   expect(queue.getSnapshot().error).toBeNull();
+}, 60000);
+
+it("takes a message once however often it is sent, and finds it until it is history", async () => {
+  const handle = await busyAgent();
+  const port = connection.queue;
+  if (!port) throw new Error("missing queue");
+  const extras = { messageId: "m1", attachments: [] };
+  expect(await port.find(handle.id, "m1")).toBe("missing");
+  await port.enqueue(handle.id, "one", extras);
+  await port.enqueue(handle.id, "one", extras);
+  expect(await port.find(handle.id, "m1")).toBe("queued");
+  await expect
+    .poll(() => port.find(handle.id, "m1"), { timeout: 20000 })
+    .toBe("sent");
+  await port.enqueue(handle.id, "one", extras);
+  expect(await prompts(handle)).toEqual(["go", "one"]);
+}, 45000);
+
+it("lists a message queued right behind the first read of the queue", async () => {
+  const handle = await busyAgent(2000);
+  const proxy = await startProxy(inject("daemonHost"));
+  cleanups.push(proxy.cut);
+  const proxied = await open(proxy.host);
+  cleanups.push(proxied.close);
+  // The answer and the change behind it arrive together, which makes the client drop the change.
+  proxy.answer({ batchMs: 50 });
+  const queue = proxied.session.queues.forAgent(handle.id);
+  cleanups.push(queue.subscribe(() => {}));
+  expect(await queue.enqueue("one")).toEqual({ kind: "done" });
+  await expect
+    .poll(() => queue.getSnapshot().items.map((item) => item.text), {
+      timeout: 5000,
+    })
+    .toEqual(["one"]);
+}, 45000);
+
+/** A queue read through a proxy, and the same one read directly. */
+async function watchThroughProxy(handle: Handle) {
+  const proxy = await startProxy(inject("daemonHost"));
+  cleanups.push(proxy.cut);
+  const proxied = await open(proxy.host);
+  cleanups.push(proxied.close);
+  const through = await watch(proxied.session.queues, handle.id);
+  const direct = await watch(session.queues, handle.id);
+  return {
+    ...through,
+    direct,
+    /** Makes a request that leaves `left` queued, and loses the connection before its answer. */
+    async loseAnswer<T>(request: () => Promise<T>, left: string[]) {
+      proxy.answer("drop");
+      const asked = request();
+      await expect.poll(direct.texts, { timeout: 10000 }).toEqual(left);
+      await proxy.cut();
+      const result = await asked;
+      proxy.answer("pass");
+      await proxy.start();
+      return result;
+    },
+  };
+}
+
+it("learns after a reconnect that the host took a message", async () => {
+  const handle = await busyAgent(2000);
+  const { queue, texts, loseAnswer } = await watchThroughProxy(handle);
+  const result = await loseAnswer(() => queue.enqueue("one"), ["one"]);
+  if (result.kind !== "unanswered") throw new Error(result.kind);
+  expect(await result.settled).toEqual({ kind: "done" });
+  await expect.poll(texts, { timeout: 40000 }).toEqual(["one"]);
+}, 60000);
+
+it("returns a message after a reconnect that the host had already given back", async () => {
+  const handle = await busyAgent(2000);
+  const { queue, texts, direct, loseAnswer } = await watchThroughProxy(handle);
+  await direct.queue.enqueue("one");
+  await expect.poll(texts, { timeout: 10000 }).toEqual(["one"]);
+  const id = queue.getSnapshot().items[0]?.id ?? "";
+  const result = await loseAnswer(() => queue.take(id), []);
+  if (result.kind !== "unanswered") throw new Error(result.kind);
+  expect(await result.settled).toEqual({ kind: "taken", text: "one" });
+  await expect.poll(texts, { timeout: 40000 }).toEqual([]);
+  expect(direct.texts()).toEqual([]);
 }, 60000);

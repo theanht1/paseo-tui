@@ -428,22 +428,36 @@ export function createTimelineStore(
     queue = opening;
     return opening;
   }
-  async function action(operation: () => Promise<void>) {
-    if (!isActive()) return;
+  /** Why it failed, which a store closed meanwhile no longer shows; null when it did not. */
+  async function attempt(
+    operation: () => Promise<void>,
+  ): Promise<string | null> {
+    if (!isActive()) return snapshot.error ?? "Agent unavailable";
     publish({ ...snapshot, lastNotice: null });
     try {
       await operation();
       if (isActive()) publish({ ...snapshot, lastActionError: null });
+      return null;
     } catch (error) {
-      if (isActive())
-        publish({ ...snapshot, lastActionError: errorMessage(error) });
+      const message = errorMessage(error);
+      if (isActive()) publish({ ...snapshot, lastActionError: message });
+      return message;
     }
   }
-  /** `prepare` gets the prompt's attachments ready; with them the text may be blank. */
-  async function send(text: string, prepare?: PrepareExtras) {
+  async function action(operation: () => Promise<void>) {
+    await attempt(operation);
+  }
+  /**
+   * Returns why the prompt was not sent, or null. `prepare` gets its attachments ready;
+   * with them the text may be blank.
+   */
+  async function send(
+    text: string,
+    prepare?: PrepareExtras,
+  ): Promise<string | null> {
     const prompt = text.trim();
-    if (prompt.length === 0 && !prepare) return;
-    await action(async () => port.send(prompt, await prepare?.()));
+    if (prompt.length === 0 && !prepare) return null;
+    return attempt(async () => port.send(prompt, await prepare?.()));
   }
   /** Answer pending permissions with a message; the daemon resolves them. */
   async function steer(text: string) {

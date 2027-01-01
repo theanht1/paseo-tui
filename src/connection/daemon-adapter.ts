@@ -11,6 +11,7 @@ import type {
   SyncStore,
 } from "@getpaseo/client";
 import type { createHostClient } from "@getpaseo/client/node";
+import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import {
   type ProviderSubagentDescriptorPayload,
   type SessionOutboundMessage,
@@ -62,6 +63,7 @@ import type {
   WorkspaceSetupPort,
   WorkspaceSetupSnapshot,
 } from "./ports.js";
+import { UnansweredError } from "./ports.js";
 
 type Daemon = Pick<
   ReturnType<typeof createHostClient>,
@@ -778,8 +780,40 @@ export function createBackgroundWorkAdapter(
 /** The part of `PaseoApi["agents"]` that message queues use. */
 export interface AgentQueueHandles {
   ref(agentId: string): Pick<PaseoAgentHandle, "send"> & {
-    queue: Pick<PaseoAgentQueueHandle, "withdraw" | "promote">;
+    queue: Pick<PaseoAgentQueueHandle, "list" | "withdraw" | "promote">;
+    timeline: {
+      refetch(
+        options: NonNullable<
+          Parameters<PaseoAgentHandle["timeline"]["refetch"]>[0]
+        >,
+      ): Promise<{
+        entries: readonly { item: AgentTimelineItem }[];
+        error?: string | null;
+      }>;
+    };
   };
+}
+/** How much recent history a sent message is looked for in. */
+const FIND_LIMIT = 200;
+/**
+ * The client does not export its connection errors. It marks a request it had already handed
+ * to the lost connection with an unknown outcome; a timeout never says.
+ */
+function asUnanswered(error: unknown): unknown {
+  if (!(error instanceof Error) || error.name !== "DaemonConnectionError")
+    return error;
+  const lost = "outcome" in error && error.outcome === "unknown";
+  const late = "code" in error && error.code === "DAEMON_REQUEST_TIMEOUT";
+  return lost || late
+    ? new UnansweredError(error.message, { cause: error })
+    : error;
+}
+async function answered<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    throw asUnanswered(error);
+  }
 }
 type AgentQueueData = Pick<
   CollectionState<PaseoAgentQueueItem, { held: boolean }>,
@@ -788,7 +822,10 @@ type AgentQueueData = Pick<
 export interface AgentQueueDaemon
   extends Pick<BackgroundWorkDaemon, "getLastServerInfoMessage"> {
   /** Throws while disconnected. */
-  agentQueue(agentId: string): Pick<SyncStore<AgentQueueData>, "subscribe"> & {
+  agentQueue(agentId: string): Pick<
+    SyncStore<CollectionState<PaseoAgentQueueItem, { held: boolean }>>,
+    "subscribe" | "optimistic"
+  > & {
     getSnapshot(): Pick<
       SyncSnapshot<AgentQueueData>,
       "status" | "data" | "error"
@@ -810,8 +847,17 @@ export function createAgentQueueAdapter(
     // The handle's `queue.subscribe` stays silent when a failed read recovers unchanged.
     observe(agentId, observer) {
       const store = daemon.agentQueue(agentId);
+      let ready = false;
       function deliver() {
         const { status, data, error } = store.getSnapshot();
+        const answered = status === "ready" && !ready;
+        ready = status === "ready";
+        // The client (0.23.2) drops a change right behind a subscription's first answer.
+        // Committing an overlay that changes nothing makes it ask for what it missed.
+        if (answered)
+          store
+            .optimistic({ apply: (state) => state, settled: () => false })
+            .commit();
         if (error) observer.error(error);
         else if (status === "ready" && data)
           observer.update({ held: data.meta.held, items: [...data.items] });
@@ -820,11 +866,33 @@ export function createAgentQueueAdapter(
       deliver();
       return stop;
     },
-    enqueue: (agentId, text, extras) =>
-      agents
-        .ref(agentId)
-        .send(text, { activeTurnBehavior: "queue", ...extras }),
-    withdraw: (agentId, id) => agents.ref(agentId).queue.withdraw(id),
+    enqueue: (agentId, text, { messageId, attachments }) =>
+      answered(
+        agents.ref(agentId).send(text, {
+          activeTurnBehavior: "queue",
+          messageId,
+          ...(attachments.length ? { attachments } : {}),
+        }),
+      ),
+    withdraw: (agentId, id) => answered(agents.ref(agentId).queue.withdraw(id)),
+    async find(agentId, id) {
+      const handle = agents.ref(agentId);
+      // The queue first: a message moves from there to the history, never back.
+      const { items } = await handle.queue.list();
+      if (items.some((item) => item.id === id)) return "queued";
+      const page = await handle.timeline.refetch({
+        direction: "tail",
+        limit: FIND_LIMIT,
+        projection: "canonical",
+      });
+      if (page.error) throw Error(page.error);
+      const sent = page.entries.some(
+        ({ item }) =>
+          item.type === "user_message" &&
+          (item.clientMessageId === id || item.messageId === id),
+      );
+      return sent ? "sent" : "missing";
+    },
     promote: (agentId, id, behavior) =>
       agents.ref(agentId).queue.promote(id, behavior),
   };

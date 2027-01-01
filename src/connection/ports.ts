@@ -315,6 +315,10 @@ export interface BackgroundWorkPort {
   observe(observer: BackgroundWorkObserver): () => Promise<void>;
   stop(agentId: string, item: AgentBackgroundWorkItem): Promise<void>;
 }
+/** The host may have done what was asked, but its answer never came. */
+export class UnansweredError extends Error {
+  override name = "UnansweredError";
+}
 /** Messages the host holds for an agent until its turn ends (`agentMessageQueue` and `nonAgentMessageQueue`). */
 export interface AgentQueuePort {
   /** The queue now and after each change, across reconnects. Throws when the host is disconnected. */
@@ -325,8 +329,11 @@ export interface AgentQueuePort {
       error(error: unknown): void;
     },
   ): () => void;
-  enqueue(agentId: string, text: string, extras?: MessageExtras): Promise<void>;
+  /** The host takes a message of one id only once. Requests reject with `UnansweredError` when it may have acted. */
+  enqueue(agentId: string, text: string, extras: MessageExtras): Promise<void>;
   withdraw(agentId: string, id: string): Promise<PaseoAgentQueueWithdrawResult>;
+  /** Whether the message shows up in the queue, or already in the agent's recent history. */
+  find(agentId: string, id: string): Promise<"queued" | "sent" | "missing">;
   /** Sends the message, and all before it, now: into the running turn or replacing it. */
   promote(
     agentId: string,

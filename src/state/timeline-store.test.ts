@@ -48,6 +48,17 @@ describe("timeline store", () => {
     });
   });
 
+  it("says why a prompt was not sent once the store has closed", async () => {
+    const port = new FakeAgent();
+    const store = createTimelineStore(port);
+    await store.open();
+    port.sendError = Error("host refused");
+    const sending = store.send("hi");
+    store.close();
+    expect(await sending).toBe("host refused");
+    expect(await store.send("hi")).toBe("Agent unavailable");
+  });
+
   it("loads history then appends live rows, keeping a stable snapshot between updates", async () => {
     const port = new FakeAgent();
     const store = createTimelineStore(port);

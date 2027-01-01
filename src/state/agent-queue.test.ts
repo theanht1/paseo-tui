@@ -1,12 +1,15 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UnansweredError } from "../connection/ports.js";
 import { deferred, FakeAgent } from "../test/fake-agent-port.js";
 import { FakeAgentQueuePort, queueItem } from "../test/fake-agent-queue.js";
 import { agent } from "../test/fixtures.js";
 import {
   type AgentQueue,
   createAgentQueues,
+  SLOW_MS,
   submitPrompt,
+  UNANSWERED_MS,
 } from "./agent-queue.js";
 import { createTimelineRegistry } from "./timeline-registry.js";
 import { createTimelineStore } from "./timeline-store.js";
@@ -219,7 +222,10 @@ describe("sending messages", () => {
     expect(port.enqueued).toEqual([["a", "review"]]);
     const extras = { messageId: "m", attachments: [] };
     await queue.enqueue("look", async () => extras);
-    expect(port.enqueuedExtras).toEqual([undefined, extras]);
+    expect(port.enqueuedExtras).toEqual([
+      { messageId: expect.any(String), attachments: [] },
+      extras,
+    ]);
     expect(
       await queue.enqueue("look", async () => {
         throw Error("upload failed");
@@ -236,6 +242,7 @@ describe("sending messages", () => {
     show(queueItem("one"));
     expect(await queue.sendNow("one", "interrupt")).toEqual({ kind: "done" });
     expect(port.promoted).toEqual([["a", "one", "interrupt"]]);
+    port.push("a", { held: true, items: [queueItem("one")] });
     port.miss = "already_dispatching";
     expect(await queue.sendNow("one", "steer")).toEqual(SENDING);
     port.miss = "not_found";
@@ -245,6 +252,20 @@ describe("sending messages", () => {
       kind: "failed",
       message: "offline",
     });
+  });
+  it("shows messages as sending from the request on, and as waiting again once refused", async () => {
+    show(queueItem("one"), queueItem("two"), queueItem("three"));
+    const states = () => queue.getSnapshot().items.map((item) => item.state);
+    const gate = deferred<void>();
+    port.gate = gate.promise;
+    const sent = queue.sendNow("two", "steer");
+    expect(states()).toEqual(["dispatching", "dispatching", "queued"]);
+    expect(await queue.sendNow("one", "steer")).toEqual(SENDING);
+    expect(port.promoted).toHaveLength(1);
+    port.error = Error("offline");
+    gate.resolve();
+    await sent;
+    expect(states()).toEqual(["queued", "queued", "queued"]);
   });
   it("resumes by promoting the newest waiting message", async () => {
     show(
@@ -328,6 +349,201 @@ describe("editing a message", () => {
   });
 });
 
+describe("a host that does not answer", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const unaccepted = () => queue.getSnapshot().unaccepted;
+  const never = new Promise<void>(() => {});
+
+  it("says it is waiting after 3 s, and lets go of the prompt after 10 s", async () => {
+    show();
+    const gate = deferred<void>();
+    port.gate = gate.promise;
+    const queued = queue.enqueue("review");
+    await vi.advanceTimersByTimeAsync(SLOW_MS - 1);
+    expect(unaccepted()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(unaccepted()).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(UNANSWERED_MS - SLOW_MS);
+    const result = await queued;
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    expect(unaccepted()).toBe("unconfirmed");
+    port.gate = null;
+    gate.resolve();
+    expect(await result.settled).toEqual({ kind: "done" });
+    expect(unaccepted()).toBeUndefined();
+  });
+  it("reports a refusal that comes late", async () => {
+    const gate = deferred<void>();
+    port.gate = gate.promise;
+    const queued = queue.enqueue("review");
+    await vi.advanceTimersByTimeAsync(UNANSWERED_MS);
+    const result = await queued;
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    port.error = Error("Queue is full");
+    gate.resolve();
+    expect(await result.settled).toEqual({
+      kind: "failed",
+      message: "Queue is full",
+    });
+    expect(queue.unconfirmed("review")).toBeNull();
+  });
+  it("accepts a message the host lists before it answers", async () => {
+    show();
+    port.gate = never;
+    const queued = queue.enqueue("review");
+    const [id = ""] = port.enqueuedIds;
+    port.push("a", { held: false, items: [queueItem(id)] });
+    expect(await queued).toEqual({ kind: "done" });
+  });
+  it("keeps a message unconfirmed when sending it again fails", async () => {
+    port.error = new UnansweredError("lost");
+    const result = await queue.enqueue("review");
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    port.error = Error("Transport not connected");
+    expect(await queue.unconfirmed("review now")?.retry()).toEqual({
+      kind: "failed",
+      message: "Transport not connected",
+    });
+    port.error = null;
+    expect(await queue.unconfirmed("review now")?.retry()).toEqual({
+      kind: "done",
+    });
+    expect(await result.settled).toEqual({ kind: "done" });
+    expect(new Set(port.enqueuedIds).size).toBe(1);
+  });
+  it("gives up an unconfirmed message once other text is sent", async () => {
+    show();
+    port.error = new UnansweredError("lost");
+    await queue.enqueue("review");
+    expect(unaccepted()).toBe("unconfirmed");
+    expect(queue.unconfirmed("other")).toBeNull();
+    expect(unaccepted()).toBeUndefined();
+    expect(queue.unconfirmed("review")).toBeNull();
+  });
+  it("still says a message is unconfirmed after its pane was closed and reopened", async () => {
+    const stop = show();
+    port.error = new UnansweredError("lost");
+    await queue.enqueue("review");
+    stop();
+    show();
+    expect(unaccepted()).toBe("unconfirmed");
+  });
+  const note = { type: "text", mimeType: "text/plain", text: "notes" } as const;
+  it("times only the host's answer, not the upload before it", async () => {
+    show();
+    const upload = deferred<void>();
+    const queued = queue.enqueue("look", async () => {
+      await upload.promise;
+      return { messageId: "m", attachments: [note] };
+    });
+    await vi.advanceTimersByTimeAsync(UNANSWERED_MS * 2);
+    expect(unaccepted()).toBeUndefined();
+    upload.resolve();
+    expect(await queued).toEqual({ kind: "done" });
+  });
+  it("sends the same attachments again, without getting them ready twice", async () => {
+    show();
+    const shot = {};
+    const prepare = vi.fn(async () => ({
+      messageId: "m",
+      attachments: [note],
+    }));
+    port.error = new UnansweredError("lost");
+    const result = await queue.enqueue("", prepare, [shot]);
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    port.error = null;
+    const message = queue.unconfirmed("typed below", [shot, {}]);
+    expect(await message?.retry()).toEqual({ kind: "done" });
+    expect(await result.settled).toEqual({ kind: "done" });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(port.enqueued).toEqual([
+      ["a", ""],
+      ["a", ""],
+    ]);
+    expect(port.enqueuedExtras[1]).toEqual(port.enqueuedExtras[0]);
+  });
+  it("gives up an unconfirmed message once one of its attachments is removed", async () => {
+    show();
+    port.error = new UnansweredError("lost");
+    await queue.enqueue(
+      "look",
+      async () => ({ messageId: "m", attachments: [note] }),
+      [{}],
+    );
+    expect(queue.unconfirmed("look", [])).toBeNull();
+    expect(unaccepted()).toBeUndefined();
+  });
+  it("does not hold up the prompt for a slow resume", async () => {
+    show(queueItem("one"));
+    port.gate = never;
+    const resumed = queue.resume();
+    await vi.advanceTimersByTimeAsync(UNANSWERED_MS);
+    expect(await resumed).toEqual({
+      kind: "failed",
+      message: "The host has not answered yet",
+    });
+  });
+  it("lists a message again while the host is slow to give it back, then takes it", async () => {
+    show(queueItem("one"));
+    const gate = deferred<void>();
+    port.gate = gate.promise;
+    const taken = queue.take("one");
+    expect(ids()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(UNANSWERED_MS);
+    const result = await taken;
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    expect(ids()).toEqual(["one"]);
+    expect(await queue.take("one")).toMatchObject({ kind: "failed" });
+    gate.resolve();
+    expect(await result.settled).toEqual({ kind: "taken", text: "one" });
+    expect(ids()).toEqual([]);
+    expect(port.withdrawn).toHaveLength(1);
+  });
+  it("asks for a message again until the host answers", async () => {
+    show(queueItem("one", { text: "listed" }));
+    port.error = new UnansweredError("lost");
+    const result = await queue.take("one");
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    port.error = Error("Transport not connected");
+    await vi.advanceTimersByTimeAsync(0);
+    queues.resync();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(["one"]);
+    port.error = null;
+    port.miss = "already_dispatching";
+    queues.resync();
+    expect(await result.settled).toEqual(SENDING);
+  });
+  it("returns the text of a message it can no longer ask about", async () => {
+    show(queueItem("one", { text: "listed" }));
+    port.error = new UnansweredError("lost");
+    const result = await queue.take("one");
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    queues.close();
+    expect(await result.settled).toEqual({ kind: "taken", text: "listed" });
+  });
+  it("returns the attachments of a message the host had already given back", async () => {
+    show(queueItem("one", { attachments: [note] }));
+    port.error = new UnansweredError("lost");
+    const result = await queue.take("one");
+    if (result.kind !== "unanswered") throw Error(result.kind);
+    await vi.advanceTimersByTimeAsync(0);
+    port.error = null;
+    port.miss = "not_found";
+    queues.resync();
+    expect(await result.settled).toEqual({
+      kind: "taken",
+      text: "one",
+      attachments: [note],
+    });
+  });
+});
+
 it("says to update a host without the queue", async () => {
   const update = {
     kind: "failed",
@@ -397,5 +613,13 @@ describe("submitPrompt", () => {
       message: "queue refused",
     });
     expect(full.timeline.released).toBe(1);
+
+    const lost = setup("running");
+    port.error = new UnansweredError("lost");
+    expect(await lost.submit()).toEqual({
+      kind: "failed",
+      message: "The host has not confirmed it, so it may still be queued",
+    });
+    expect(queue.unconfirmed("review")).toBeNull();
   });
 });

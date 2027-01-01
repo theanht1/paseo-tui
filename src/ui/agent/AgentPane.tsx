@@ -20,6 +20,7 @@ import {
   NO_LONGER_QUEUED,
   type QueueResult,
   type TakeResult,
+  type Unanswered,
 } from "../../state/agent-queue.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
 import { AttachmentRow } from "../attachments/AttachmentRow.js";
@@ -54,6 +55,7 @@ import {
   type QueueSelection,
   queueHint,
   queueRows,
+  sentSelection,
   targetItem,
 } from "../prompt/queue-view.js";
 import { ImageCacheContext } from "../render/image-cache.js";
@@ -193,16 +195,15 @@ export function AgentPane({
     else drafts.change(agent.id, append);
   }
   /** Waits for a request, which may take the selected row off the list; a refusal selects it again. */
-  async function report<R extends QueueResult | TakeResult>(
-    queue: AgentQueue,
-    request: Promise<R>,
-  ): Promise<R> {
+  async function report<
+    R extends QueueResult | TakeResult | Unanswered<TakeResult>,
+  >(queue: AgentQueue, request: Promise<R>): Promise<R> {
     const { selectedId } = latestSelection.current;
     const taken =
       selectedId !== null && !isListed(queue.getSnapshot().items, selectedId);
     if (taken) select({ selectedId: null });
     const result = await request;
-    if (result.kind !== "failed") return result;
+    if (result.kind !== "failed" && result.kind !== "unanswered") return result;
     onNotice(result.message);
     if (
       taken &&
@@ -212,22 +213,44 @@ export function AgentPane({
       select({ selectedId });
     return result;
   }
-  async function sendQueued(
+  /** Waits for a request that sends `lastId` and all before it; a selection among them goes too. */
+  async function reportSending(
     queue: AgentQueue,
-    id: string,
-    behavior: "steer" | "interrupt",
+    lastId: string,
+    send: () => Promise<QueueResult>,
   ) {
-    const result = await report(queue, queue.sendNow(id, behavior));
-    if (result.kind === "done" && latestSelection.current.selectedId === id)
-      select({ selectedId: null });
+    select(
+      sentSelection(queue.getSnapshot().items, latestSelection.current, lastId),
+    );
+    const { selectedId } = latestSelection.current;
+    const result = await report(queue, send());
+    // The user may have selected another message, or this one again, since.
+    const current = latestSelection.current;
+    if (!current.sent || current.selectedId !== selectedId) return;
+    select(
+      result.kind === "done"
+        ? { selectedId: null, sent: false }
+        : { sent: false },
+    );
+  }
+  async function resumeQueue() {
+    const newest = queue?.getSnapshot().items.at(-1);
+    if (queue && newest) await reportSending(queue, newest.id, queue.resume);
+  }
+  function putBack(message: Extract<TakeResult, { kind: "taken" }>) {
+    if (message.attachments) attached.restore(message.attachments);
+    if (message.text.trim()) restoreDraft(message.text);
   }
   async function editQueued(queue: AgentQueue, id: string) {
-    await drafts.track(agent.id, "take", async () => {
+    const result = await drafts.track(agent.id, "take", async () => {
       const result = await report(queue, queue.take(id));
-      if (result.kind !== "taken") return;
-      if (result.attachments) attached.restore(result.attachments);
-      if (result.text.trim()) restoreDraft(result.text);
+      if (result.kind === "taken") putBack(result);
+      return result;
     });
+    if (result.kind !== "unanswered") return;
+    const late = await result.settled;
+    if (late.kind === "taken") putBack(late);
+    else onNotice(late.message);
   }
   function queueAction(action: Action) {
     if (!queue) return;
@@ -237,6 +260,7 @@ export function AgentPane({
       select({
         selectedId: moveSelection(items, selectedId, action.delta),
         confirming: null,
+        sent: false,
       });
       return;
     }
@@ -245,11 +269,14 @@ export function AgentPane({
       void report(queue, queue.clear());
       return;
     }
-    const listed = listedSelection(items, latestSelection.current);
-    if (listed !== latestSelection.current) {
-      select(listed);
-      onNotice(NO_LONGER_QUEUED);
-      return;
+    const current = latestSelection.current;
+    const listed = listedSelection(items, current);
+    if (listed !== current) {
+      select({ ...listed, sent: false });
+      if (!current.sent || listed.confirming !== current.confirming) {
+        onNotice(NO_LONGER_QUEUED);
+        return;
+      }
     }
     const { selectedId, confirming } = listed;
     const target = targetItem(items, selectedId, action.type === "queue.edit");
@@ -257,10 +284,14 @@ export function AgentPane({
     if (!target) return;
     switch (action.type) {
       case "queue.send":
-        void sendQueued(queue, target.id, "steer");
+        void reportSending(queue, target.id, () =>
+          queue.sendNow(target.id, "steer"),
+        );
         return;
       case "queue.interrupt":
-        void sendQueued(queue, target.id, "interrupt");
+        void reportSending(queue, target.id, () =>
+          queue.sendNow(target.id, "interrupt"),
+        );
         return;
       case "queue.edit":
         void editQueued(queue, target.id);
@@ -382,7 +413,7 @@ export function AgentPane({
           ) : null}
         </box>
       ) : null}
-      {queued.items.length || queued.error ? (
+      {queued.items.length || queued.error || queued.unaccepted ? (
         <QueuedMessages
           {...queueRows(queued.items, selection.selectedId)}
           hint={queueHint(
@@ -421,7 +452,7 @@ export function AgentPane({
           queue={queue}
           queueKey={shortcut({ type: "queue.send" })}
           onNotice={onNotice}
-          onResumed={() => select(NO_SELECTION)}
+          onResume={resumeQueue}
           onClose={() => {
             setMode({ kind: "normal", pending: "" });
             setFocus((current) =>

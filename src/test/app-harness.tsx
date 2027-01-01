@@ -662,6 +662,7 @@ export async function setup(
     ports,
     agentsPort,
     queuePort,
+    queues,
     connection,
     test,
     cleared,

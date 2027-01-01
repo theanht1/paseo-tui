@@ -22,6 +22,7 @@ function store(turn: TurnState) {
       getSnapshot: () => ({ ...base.getSnapshot(), turn }),
       send: async (text) => {
         calls.push(`send ${text}`);
+        return null;
       },
       interrupt: async (text) => {
         calls.push(`interrupt ${text}`);

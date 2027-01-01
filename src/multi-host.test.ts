@@ -7,6 +7,7 @@ import type {
   WorkspaceScriptPort,
   WorkspaceSetupPort,
 } from "./connection/ports.js";
+import { UnansweredError } from "./connection/ports.js";
 import type { LiveHost } from "./hosts.js";
 import {
   createMultiHost,
@@ -1027,6 +1028,27 @@ it("fails every queue request on an offline host without asking it, still showin
     paused: true,
     items: [{ id: "one" }],
   });
+});
+it("sends an unconfirmed message again only once its host is back", async () => {
+  const port = new FakeAgentQueuePort();
+  let status: HostConnectionState = { status: "connected" };
+  const { multi } = setup({
+    queues: createAgentQueues(port),
+    status: { subscribe: () => () => {}, getSnapshot: () => status },
+  });
+  const queue = multi.queues.forAgent("a2");
+  port.error = new UnansweredError("lost");
+  await queue.enqueue("review");
+  port.error = null;
+  status = { status: "disconnected" };
+  expect(await queue.unconfirmed("review")?.retry()).toEqual({
+    kind: "failed",
+    message: "Build is offline",
+  });
+  expect(port.enqueued).toHaveLength(1);
+  status = { status: "connected" };
+  expect(await queue.unconfirmed("review")?.retry()).toEqual({ kind: "done" });
+  expect(port.enqueued).toHaveLength(2);
 });
 it("gives an agent no host lists one empty queue that says so", async () => {
   const { multi } = setup();

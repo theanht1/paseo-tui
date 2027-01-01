@@ -65,8 +65,8 @@ interface PromptInputProps {
   queueKey?: string | null;
   /** Says in the status bar why the queue refused a request. */
   onNotice(text: string): void;
-  /** Enter sent every message of the paused queue. */
-  onResumed(): void;
+  /** Sends every message of the paused queue. */
+  onResume(): Promise<void>;
   onClose(): void;
 }
 export function PromptInput({
@@ -84,7 +84,7 @@ export function PromptInput({
   queue,
   queueKey = null,
   onNotice,
-  onResumed,
+  onResume,
   onClose,
 }: PromptInputProps) {
   const editor = useRef<TextareaRenderable>(null);
@@ -122,7 +122,10 @@ export function PromptInput({
       text: current.plainText,
       cursor: current.cursorOffset,
     });
-    completion?.update(current.plainText, current.cursorOffset);
+    completion?.update(
+      current.plainText,
+      current.getTextRange(0, current.cursorOffset).length,
+    );
   }
   useEffect(() => {
     if (restored && editor.current)
@@ -134,6 +137,11 @@ export function PromptInput({
     current.replaceText(text);
     current.cursorOffset = cursor;
     sync();
+  }
+  /** Replaces the text and puts the cursor after `before`, its start. */
+  function replaceAfter(text: string, before: string) {
+    const current = editor.current;
+    if (current) replace(text, current.editBuffer.measureText(before));
   }
   /** Changes that wait for the file editor, whose text replaces the prompt. */
   const held = useRef<DraftChange[] | null>(null);
@@ -162,7 +170,7 @@ export function PromptInput({
   useImperativeHandle(controls, () => ({ change }));
   function accept(index?: number) {
     const result = completion?.accept(index);
-    if (result) replace(result.text, result.cursor);
+    if (result) replaceAfter(result.text, result.text.slice(0, result.cursor));
   }
   async function openEditor() {
     const current = editor.current;
@@ -215,7 +223,7 @@ export function PromptInput({
     );
     if (!step) return false;
     recalled.current = step.state;
-    replace(step.text, step.text.length);
+    replaceAfter(step.text, step.text);
     return true;
   }
   async function attachPasted(path: string, text: string) {
@@ -260,6 +268,13 @@ export function PromptInput({
     const text = editor.current?.plainText ?? "";
     if (drafts.pending(agentId)) return;
     const { items, attaching } = attachments.getSnapshot();
+    const unconfirmed = queue?.unconfirmed(text, items);
+    if (unconfirmed) {
+      const result = await drafts.track(agentId, "submit", unconfirmed.retry);
+      if (result.kind === "failed")
+        onNotice(`Still not confirmed: ${result.message}`);
+      return;
+    }
     if (attaching) {
       onNotice("Still attaching; press Enter again once it is done");
       return;
@@ -269,17 +284,21 @@ export function PromptInput({
       const waiting = queue?.getSnapshot();
       if (!queue || !waiting?.paused || waiting.error || !waiting.items.length)
         return;
-      const result = await drafts.track(agentId, "submit", queue.resume);
-      if (result.kind === "failed") onNotice(result.message);
-      else onResumed();
+      await drafts.track(agentId, "submit", onResume);
       return;
     }
     const kind = store.getSnapshot().turn.kind;
     if (queue && (kind === "running" || kind === "stopping")) {
       // Typing goes on while the host accepts the message; only Enter waits.
-      const result = await drafts.track(agentId, "submit", () =>
-        queue.enqueue(text, prepare),
+      let result = await drafts.track(agentId, "submit", () =>
+        queue.enqueue(text, prepare, items),
       );
+      if (result.kind === "unanswered") {
+        onNotice(result.message);
+        result = await result.settled;
+        if (result.kind === "done")
+          onNotice("The host has your message after all");
+      }
       if (result.kind === "failed") onNotice(`Not queued: ${result.message}`);
       else {
         drafts.accepted(agentId, text, apply);
@@ -288,16 +307,19 @@ export function PromptInput({
       return;
     }
     setSending(true);
-    try {
-      await drafts.track(agentId, "submit", () => store.send(text, prepare));
-    } finally {
-      setSending(false);
-    }
-    if (!store.getSnapshot().lastActionError) {
+    const failure = await drafts
+      .track(agentId, "submit", () => store.send(text, prepare))
+      .finally(() => setSending(false));
+    if (failure === null) {
       drafts.accepted(agentId, text, apply);
       attachments.remove(items);
       onClose();
-    }
+    } else if (
+      // The timeline that would show it has left the screen, or was replaced.
+      !editor.current ||
+      store.getSnapshot().lastActionError !== failure
+    )
+      onNotice(`Not sent to ${name}: ${failure}`);
   }
   const open = focused && popup.kind === "open" ? popup : null;
   const first = open

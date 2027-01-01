@@ -1,5 +1,6 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { expect, it } from "vitest";
+import { UnansweredError } from "../connection/ports.js";
 import { createAgentQueues } from "../state/agent-queue.js";
 import {
   FakeHistory,
@@ -623,3 +624,172 @@ it("quits at once with messages queued", async () => {
   await press(PALETTE, "quit", "\r");
   expect(exits).toBe(1);
 });
+
+/** Presses `keys` just as the connection drops, so their request is never answered. */
+async function pressWhileDropping(
+  { queuePort, press }: Awaited<ReturnType<typeof typing>>,
+  ...keys: string[]
+) {
+  queuePort.error = new UnansweredError("Connection lost");
+  await press(...keys);
+}
+async function reconnect({
+  queuePort,
+  queues,
+}: Awaited<ReturnType<typeof typing>>) {
+  queuePort.error = null;
+  queues.resync();
+  await settle();
+}
+
+it("moves the message into the prompt after a reconnect when Ctrl-R was not answered", async () => {
+  const pane = await typing();
+  const { app, queuePort, press, waiting } = pane;
+  await waiting([queueItem("one")]);
+  await pressWhileDropping(pane, EDIT);
+  expect(app.lastFrame()).toContain("⧗ 1. one");
+  queuePort.miss = "not_found";
+  await reconnect(pane);
+  await waiting([]);
+  await press("!", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "one!"]]);
+});
+
+it("moves the message into the draft of an agent left before the reconnect", async () => {
+  const pane = await typing();
+  const { queuePort, press, waiting } = pane;
+  await waiting([queueItem("one")]);
+  await press("draft");
+  await pressWhileDropping(pane, EDIT, ESCAPE, "g", "t");
+  queuePort.miss = "not_found";
+  await reconnect(pane);
+  await press("g", "T", "i", "\r");
+  expect(queuePort.enqueued).toEqual([["alpha", "draft\none"]]);
+});
+
+it("does not put a message in the prompt that was sent before Ctrl-R reached the host", async () => {
+  const pane = await typing();
+  const { app, queuePort, waiting } = pane;
+  await waiting([queueItem("one")]);
+  await pressWhileDropping(pane, EDIT);
+  queuePort.miss = "not_found";
+  queuePort.found = "sent";
+  await reconnect(pane);
+  await waiting([]);
+  expect(app.lastFrame()).toContain(EMPTY_PROMPT);
+  expect(app.lastFrame()).toContain("That message was already sent");
+});
+
+it.each(["queued", "sent"] as const)(
+  "clears the draft after a reconnect when the host has it %s, keeping what was added",
+  async (found) => {
+    const pane = await typing();
+    const { app, queuePort, press } = pane;
+    await pressWhileDropping(pane, "first", "\r", " more");
+    expect(app.lastFrame()).toContain("first more");
+    queuePort.found = found;
+    await reconnect(pane);
+    await press("!", "\r");
+    expect(queuePort.enqueued).toEqual([
+      ["alpha", "first"],
+      ["alpha", "more!"],
+    ]);
+  },
+);
+
+it("clears the draft as soon as the host lists the message", async () => {
+  const pane = await typing();
+  const { app, queuePort, waiting } = pane;
+  await pressWhileDropping(pane, "first", "\r");
+  await waiting([queueItem(queuePort.enqueuedIds[0] ?? "", { text: "first" })]);
+  expect(app.lastFrame()).toContain("⧗ 1. first");
+  expect(app.lastFrame()).toContain(EMPTY_PROMPT);
+  expect(app.lastFrame()).toContain("The host has your message after all");
+});
+
+it("keeps a draft the host may have taken, and Enter sends the same message again", async () => {
+  const pane = await typing();
+  const { app, port, queuePort, press } = pane;
+  await pressWhileDropping(pane, "first", "\r", " more");
+  await reconnect(pane);
+  expect(app.lastFrame()).toContain("first more");
+  expect(app.lastFrame()).toContain("Enter tries again, never twice");
+  port.endTurn();
+  await press("\r");
+  const [id] = queuePort.enqueuedIds;
+  expect(queuePort.enqueuedIds).toEqual([id, id]);
+  expect(port.sent).toEqual([]);
+  expect(app.lastFrame()).not.toContain("first");
+  expect(app.lastFrame()).not.toContain("Enter tries again");
+  await press("\r");
+  expect(port.sent).toEqual(["more"]);
+});
+
+it("sends a rewritten draft as a new message", async () => {
+  const pane = await typing();
+  const { app, queuePort, press } = pane;
+  await pressWhileDropping(pane, "a", "\r");
+  await reconnect(pane);
+  await press("\u007f", "b", "\r");
+  expect(queuePort.enqueued).toEqual([
+    ["alpha", "a"],
+    ["alpha", "b"],
+  ]);
+  expect(new Set(queuePort.enqueuedIds).size).toBe(2);
+  expect(app.lastFrame()).not.toContain("Enter tries again");
+});
+
+it("turns to the oldest message after Ctrl-S, even before the host answered it", async () => {
+  const { app, queuePort, press, waiting, selectDown, hold } = await typing();
+  await waiting([queueItem("one"), queueItem("two"), queueItem("three")]);
+  await selectDown(2);
+  const release = hold();
+  await press(SEND);
+  await waiting([queueItem("three")]);
+  await press(REMOVE);
+  await release();
+  expect(app.lastFrame()).not.toContain(GONE);
+  expect(queuePort.withdrawn).toEqual([["alpha", "three"]]);
+});
+
+it("sends the next message when Ctrl-S is pressed again before the list changed", async () => {
+  const { app, queuePort, press, waiting } = await typing();
+  await waiting([queueItem("one"), queueItem("two")]);
+  await press(SEND, SEND);
+  expect(queuePort.promoted.map(([, id]) => id)).toEqual(["one", "two"]);
+  queuePort.miss = "not_found";
+  await press(SEND);
+  expect(app.lastFrame()).not.toContain(GONE);
+});
+
+it("keeps a message selected while a paused queue was resuming", async () => {
+  const { queuePort, press, waiting, selectDown, hold } = await typing();
+  const items = [queueItem("one"), queueItem("two")];
+  await waiting(items, true);
+  const release = hold();
+  await press("\r");
+  await waiting([...items, queueItem("three")], true);
+  await selectDown(3);
+  await release();
+  await press(REMOVE);
+  expect(queuePort.withdrawn).toEqual([["alpha", "three"]]);
+});
+
+it.each([
+  ["Ctrl-S", SEND],
+  ["Enter on a paused queue", "\r"],
+])(
+  "says so when a message selected after %s was among those sent",
+  async (_, key) => {
+    const { app, queuePort, press, waiting, selectDown, hold } = await typing();
+    await waiting([queueItem("one")], true);
+    const release = hold();
+    await press(key);
+    await selectDown(1);
+    await release();
+    await waiting([queueItem("two")]);
+    await press(REMOVE);
+    expect(app.lastFrame()).toContain(GONE);
+    expect(queuePort.withdrawn).toEqual([]);
+  },
+);

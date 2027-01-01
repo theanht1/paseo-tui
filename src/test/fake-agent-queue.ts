@@ -26,9 +26,13 @@ export function queueItem(
 export class FakeAgentQueuePort implements AgentQueuePort {
   enqueued: [agentId: string, text: string][] = [];
   /** What each enqueued message carried besides its text. */
-  enqueuedExtras: (MessageExtras | undefined)[] = [];
+  enqueuedExtras: MessageExtras[] = [];
   /** What a withdrawn message carried. */
   withdrawnAttachments: PaseoAgentQueueItem["attachments"];
+  /** The id of each `enqueued` message. */
+  enqueuedIds: string[] = [];
+  /** Where `find` sees any message. */
+  found: "queued" | "sent" | "missing" = "missing";
   withdrawn: [agentId: string, id: string][] = [];
   promoted: [agentId: string, id: string, behavior: "steer" | "interrupt"][] =
     [];
@@ -60,10 +64,15 @@ export class FakeAgentQueuePort implements AgentQueuePort {
   failReading(agentId: string, error: unknown) {
     this.observers.get(agentId)?.error(error);
   }
-  async enqueue(agentId: string, text: string, extras?: MessageExtras) {
+  async enqueue(agentId: string, text: string, extras: MessageExtras) {
     this.enqueued.push([agentId, text]);
     this.enqueuedExtras.push(extras);
+    this.enqueuedIds.push(extras.messageId);
     await this.answer();
+  }
+  async find() {
+    await this.answer();
+    return this.found;
   }
   async withdraw(
     agentId: string,

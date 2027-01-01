@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { UnansweredError } from "../connection/ports.js";
 import {
   FakeHistory,
   settle,
@@ -176,6 +177,44 @@ it("queues attachments behind a running turn and takes them back to edit", async
   await press(EDIT);
   expect(app.lastFrame()).toContain("Attached: image clipboard.png 2 KB");
   expect(app.lastFrame()).not.toContain("⧗");
+});
+
+it("keeps an image the host may have taken, and Enter sends the same message again", async () => {
+  const { app, queuePort, queues, press } = await typing({ status: "running" });
+  await press(PASTE_IMAGE);
+  queuePort.error = new UnansweredError("Connection lost");
+  await press(ENTER, "more");
+  expect(app.lastFrame()).toContain("Attached: image clipboard.png");
+  queuePort.error = null;
+  queues.resync();
+  await settle();
+  await press(ENTER);
+  expect(queuePort.enqueued).toEqual([
+    ["alpha", ""],
+    ["alpha", ""],
+  ]);
+  expect(queuePort.enqueuedExtras[1]).toEqual(queuePort.enqueuedExtras[0]);
+  expect(app.lastFrame()).not.toContain("Attached:");
+  expect(app.lastFrame()).toContain("more");
+});
+
+it("puts a message's image back after a reconnect when Ctrl-R was not answered", async () => {
+  const { app, queuePort, queues, press } = await typing({ status: "running" });
+  await press("look", PASTE_IMAGE, ENTER);
+  const attachments = queuePort.enqueuedExtras[0]?.attachments ?? [];
+  queuePort.push("alpha", {
+    held: false,
+    items: [queueItem("queued", { attachments })],
+  });
+  await settle();
+  queuePort.error = new UnansweredError("Connection lost");
+  await press(EDIT);
+  expect(app.lastFrame()).not.toContain("Attached:");
+  queuePort.error = null;
+  queuePort.miss = "not_found";
+  queues.resync();
+  await settle();
+  expect(app.lastFrame()).toContain("Attached: image clipboard.png 2 KB");
 });
 
 it("keeps each agent's attachments while another one is shown", async () => {

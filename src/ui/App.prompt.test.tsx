@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createCompletionAdapter } from "../connection/daemon-adapter.js";
 import type { CommandListSource } from "../connection/ports.js";
 import { agents, settle, settleUntil, setup } from "../test/app-harness.js";
+import { deferred } from "../test/fake-agent-port.js";
 import { promptEditing } from "../test/prompt-editing.js";
 import type { AppProps } from "./App.js";
 
@@ -53,10 +54,33 @@ describe("prompt drafts", () => {
     await type(app, "g", "t", "g", "T");
     expect(app.lastFrame()).toContain("Press i or a to message Alpha agent");
   });
+  it("keeps a message that fails to send after its tab was left, and says so", async () => {
+    const { app, ports, test } = await setup();
+    async function open(tab: string) {
+      const found = test.renderer.root.findDescendantById(`tab:agent:${tab}`);
+      if (!found) throw Error(`Missing ${tab}`);
+      await test.mockMouse.click(found.x + 2, found.y);
+      await settle();
+    }
+    await type(app, "\r", "i", ..."first");
+    const alpha = ports.get("alpha");
+    if (!alpha) throw Error("alpha timeline was not opened");
+    const gate = deferred<void>();
+    alpha.sendGate = gate.promise;
+    await type(app, "\r");
+    await open("beta");
+    alpha.sendError = Error("host refused");
+    gate.resolve();
+    await settle();
+    expect(app.lastFrame()).toContain("hello beta");
+    expect(app.lastFrame()).toContain("Not sent to Alpha agent: host refused");
+    await open("alpha");
+    expect(app.lastFrame()).toContain("first");
+  });
 });
 
 describe("prompt history", () => {
-  async function history() {
+  async function history(newest = "newer") {
     const harness = await setup(
       agents,
       24,
@@ -70,7 +94,7 @@ describe("prompt history", () => {
       (id) => [
         { type: "user_message", text: `older ${id}` },
         { type: "assistant_message", text: "ok" },
-        { type: "user_message", text: `newer ${id}` },
+        { type: "user_message", text: `${newest} ${id}` },
       ],
     );
     const type = async (...keys: string[]) => {
@@ -88,6 +112,14 @@ describe("prompt history", () => {
     await type("i", "\u0010", "\u001b[A", "\u000e", "\r");
     expect(ports.get("alpha")?.sent).toEqual(["newer alpha", "newer alpha"]);
   });
+  it.each(["你好", "✅ 👩‍💻"])(
+    "puts the cursor after %s in a recalled prompt",
+    async (wide) => {
+      const { ports, type } = await history(wide);
+      await type("\u001b[A", ..."!?", "\r");
+      expect(ports.get("alpha")?.sent).toEqual([`${wide} alpha!?`]);
+    },
+  );
   it("goes back to an empty input past the newest prompt", async () => {
     const { ports, type } = await history();
     await type("\u001b[A", "\u001b[B", ..."fresh", "\r");
@@ -192,6 +224,32 @@ describe("prompt completions and the prompt editor", () => {
     await settle();
     expect(app.lastFrame()).toContain("@src/app.ts ");
   });
+  it.each([
+    ["/", "/compact"],
+    ["@", "@src/app.ts"],
+  ])("completes %s after and before wide text", async (trigger, completed) => {
+    const skill = {
+      name: "compact",
+      description: "",
+      argumentHint: "",
+      kind: "skill" as const,
+    };
+    const { app, ports, test } = await open({
+      completions: { ...completions, commands: async () => [skill] },
+    });
+    await test.mockInput.pasteBracketedText("你好 ✅ 好的");
+    for (const key of ["\u001b[D", "\u001b[D", " ", "\u001b[D", trigger]) {
+      app.stdin.write(key);
+      await settle();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await settle();
+    for (const key of ["\t", "!", "?", "\r"]) {
+      app.stdin.write(key);
+      await settle();
+    }
+    expect(ports.get("alpha")?.sent).toEqual([`你好 ✅ ${completed}!? 好的`]);
+  });
   /** Workspace one open in the normal layout, on a host that can run a prompt editor. */
   async function openEditable(keys: string[] = ["\r", "i"]) {
     const fake = promptEditing();
@@ -232,6 +290,20 @@ describe("prompt completions and the prompt editor", () => {
     expect(app.lastFrame()).toContain("edited text");
     expect(app.lastFrame()).not.toContain("editing prompt");
     expect(fake.removed).toEqual([fake.opened[0]?.args[3]]);
+  });
+  it("puts the cursor after wide text saved in the editor", async () => {
+    const { app, fake, ports, exitTerminal } = await openEditable();
+    for (const key of ["h", "i", "\u0007"]) app.stdin.write(key);
+    await settleUntil(app.lastFrame, "editing prompt");
+    fake.host.saved = "你好 ✅\n👩‍💻 done\n";
+    fake.host.exited = true;
+    exitTerminal("ed");
+    await settleUntil(app.lastFrame, "done");
+    for (const key of ["!", "?", "\r"]) {
+      app.stdin.write(key);
+      await settle();
+    }
+    expect(ports.get("alpha")?.sent).toEqual(["你好 ✅\n👩‍💻 done!?"]);
   });
   it("Ctrl-G in a split opens the editor in that pane only", async () => {
     // alpha | beta, beta's pane focused.
