@@ -27,6 +27,7 @@ function recorder(
     canSplit: () => canSplit,
     split: (target, direction) =>
       events.push(`split ${direction} ${target.key}`),
+    closeOthers: (target) => events.push(`others ${target.key}`),
     rename: () => events.push("rename"),
     archive: (target) => events.push(`archive ${target.id}`),
     labels: (target) => events.push(`labels ${target.id}`),
@@ -68,11 +69,11 @@ it("offers Pin or Unpin with p when the workspace's host supports pinning", () =
   expect(events).toEqual(["pin one", "unpin one"]);
 });
 
-it("lists only Rename for a tab", () => {
+it("lists Rename and Close other tabs for a tab", () => {
   const { actions } = recorder();
   expect(
     menuItems({ kind: "tab", tab }, actions).map((item) => item.id),
-  ).toEqual(["rename"]);
+  ).toEqual(["rename", "close-others"]);
 });
 
 it("offers Split right and Split down for any tab when splitting is available", () => {
@@ -92,12 +93,14 @@ it("offers Split right and Split down for any tab when splitting is available", 
     ["rename", "Rename", "r"],
     ["split-right", "Split right", "v"],
     ["split-down", "Split down", "s"],
+    ["close-others", "Close other tabs", "o"],
   ]);
   for (const item of items) item.run();
   expect(events).toEqual([
     "rename",
     "split right terminal:nvim",
     "split down terminal:nvim",
+    "others terminal:nvim",
   ]);
 });
 
@@ -107,9 +110,10 @@ it("offers Make main with m for a tab that can become the main agent", () => {
   expect(items.map((item) => [item.id, item.title, item.shortcut])).toEqual([
     ["rename", "Rename", "r"],
     ["make-main", "Make main", "m"],
+    ["close-others", "Close other tabs", "o"],
   ]);
   for (const item of items) item.run();
-  expect(events).toEqual(["rename", "main agent:a"]);
+  expect(events).toEqual(["rename", "main agent:a", "others agent:a"]);
 });
 
 it("offers the workspace's Mark as read or Mark as unread with m", () => {

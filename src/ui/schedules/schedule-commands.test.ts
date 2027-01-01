@@ -6,6 +6,7 @@ import type {
   ScheduleRun,
   ScheduleSummary,
   StoredSchedule,
+  UpdateScheduleInput,
 } from "../../connection/ports.js";
 import { agent } from "../../test/fixtures.js";
 import type { CommandItem, CommandStep } from "../command-center/registry.js";
@@ -74,6 +75,9 @@ class FakeSchedules implements SchedulePort {
   resume = (id: string) => this.mutate("resume", id);
   runOnce = (id: string) => this.mutate("runOnce", id);
   remove = (id: string) => this.mutate("remove", id);
+  async update(id: string, changes: UpdateScheduleInput) {
+    this.calls.push(["update", id, changes]);
+  }
   async create(input: CreateScheduleInput) {
     this.calls.push(["create", input]);
     return nightly;
@@ -163,6 +167,7 @@ test("an active schedule offers inspect, logs, pause, run now and delete", async
   expect(titles).toEqual([
     "Inspect",
     "Recent runs",
+    "Edit…",
     "Pause…",
     "Run now…",
     "Delete…",
@@ -193,6 +198,29 @@ test("mutations wait for confirmation and report the outcome", async () => {
     "Started Nightly tests",
     "Deleted Nightly tests",
   ]);
+});
+
+test("editing goes to the schedule's host, and fails at once while it is offline", async () => {
+  const { value, port, notices } = deps();
+  const rows = await actions(value, "Nightly tests");
+  input(item(rows, "Edit…").run(), "10m");
+  await flush();
+  expect(port.calls.at(-1)).toEqual(["update", "s1", { cron: "*/10 * * * *" }]);
+  let offline: string | null = null;
+  const away = await actions(
+    {
+      ...value,
+      hosts: [
+        { id: "local", label: "local", port, unavailable: () => offline },
+      ],
+    },
+    "Nightly tests",
+  );
+  offline = "local is offline";
+  input(item(away, "Edit…").run(), "20m");
+  await flush();
+  expect(port.calls.at(-1)).not.toContainEqual({ cron: "*/20 * * * *" });
+  expect(notices).toEqual(["Saved Nightly tests", "! local is offline"]);
 });
 
 test("a failed mutation shows the daemon's error", async () => {

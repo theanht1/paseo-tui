@@ -79,6 +79,7 @@ export function ManagementOverlayView({
             mark: onMark,
             canMakeMain,
             makeMain: onMakeMain,
+            closeOthers: manager.closeOtherTabs,
             ...(canSplit ? { canSplit } : {}),
             ...(onSplit ? { split: onSplit } : {}),
           })}

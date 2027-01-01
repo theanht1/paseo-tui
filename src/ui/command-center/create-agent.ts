@@ -74,11 +74,14 @@ export interface ConfigurationOptions {
    * provider only, its model and thinking level.
    */
   last?: LastConfiguration | null;
+  /** What `last` is called in the lists; "last used" by default. */
+  lastLabel?: string;
 }
 export interface LastConfiguration {
   provider: string;
   model: string;
   thinkingOptionId: string | null;
+  modeId?: string | null;
 }
 function reason(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -97,6 +100,7 @@ export function agentConfigurationFlow(
   },
   options: ConfigurationOptions = {},
 ): CommandStep {
+  const lastLabel = options.lastLabel ?? "last used";
   /** The saved profiles whose provider runs; picking one skips to the title. */
   async function profileItems(
     cwd: string,
@@ -164,7 +168,7 @@ export function agentConfigurationFlow(
             title: provider.label,
             subtitle:
               provider.error ??
-              (provider.id === options.last?.provider ? "last used" : ""),
+              (provider.id === options.last?.provider ? lastLabel : ""),
             run: () => (provider.available ? modelStep(cwd, provider) : step),
           })),
         ];
@@ -192,7 +196,7 @@ export function agentConfigurationFlow(
           subtitle: [
             model.description,
             model.isDefault ? "default" : null,
-            model.id === lastModel ? "last used" : null,
+            model.id === lastModel ? lastLabel : null,
           ]
             .filter(Boolean)
             .join(" · "),
@@ -219,24 +223,23 @@ export function agentConfigurationFlow(
               run: () => thinkingStep(cwd, provider.id, model, null),
             },
           ];
-        return modes
-          .toSorted(
-            (a, b) =>
-              Number(b.id === provider.defaultModeId) -
-              Number(a.id === provider.defaultModeId),
-          )
-          .map((mode) => ({
-            id: `mode:${mode.id}`,
-            group: "Agents",
-            title: mode.label,
-            subtitle: [
-              mode.description,
-              mode.id === provider.defaultModeId ? "default" : null,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            run: () => thinkingStep(cwd, provider.id, model, mode.id),
-          }));
+        const lastMode = lastFor(provider.id)?.modeId;
+        return first(
+          first(modes, (mode) => mode.id === provider.defaultModeId),
+          (mode) => mode.id === lastMode,
+        ).map((mode) => ({
+          id: `mode:${mode.id}`,
+          group: "Agents",
+          title: mode.label,
+          subtitle: [
+            mode.description,
+            mode.id === provider.defaultModeId ? "default" : null,
+            mode.id === lastMode ? lastLabel : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          run: () => thinkingStep(cwd, provider.id, model, mode.id),
+        }));
       },
     };
   }
@@ -266,7 +269,7 @@ export function agentConfigurationFlow(
             title: option.label,
             subtitle: [
               option.description,
-              option.id === preferred ? (last ? "last used" : "default") : null,
+              option.id === preferred ? (last ? lastLabel : "default") : null,
             ]
               .filter(Boolean)
               .join(" · "),

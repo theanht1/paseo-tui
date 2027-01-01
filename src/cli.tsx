@@ -301,6 +301,8 @@ async function main() {
                 clearAttention={merged.clearAttention}
                 workspaceRead={merged.workspaceRead}
                 workspacePins={merged.workspacePins}
+                workspaceScripts={merged.workspaceScripts}
+                workspaceSetup={merged.workspaceSetup}
                 refresh={merged.refresh}
                 refreshProviders={merged.refreshProviders}
                 catalog={merged.catalog}

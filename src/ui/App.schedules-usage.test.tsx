@@ -62,6 +62,7 @@ class FakeSchedules implements SchedulePort {
   resume = async () => {};
   runOnce = async () => {};
   remove = async () => {};
+  update = async () => {};
   create = async (input: CreateScheduleInput) => {
     this.calls.push(["create", input]);
     return nightly;

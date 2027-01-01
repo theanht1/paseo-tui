@@ -35,7 +35,7 @@ import {
   rankCommands,
   rowShortcut,
 } from "./registry.js";
-import { back, breadcrumb, push, type StackEntry } from "./steps.js";
+import { back, breadcrumb, FOLLOW, push, type StackEntry } from "./steps.js";
 export function CommandCenter({
   registry,
   initialStep,
@@ -211,7 +211,18 @@ export function CommandCenter({
     const result = completion?.accept(index);
     if (result) setInput(result.text);
   }
-  const index = Math.min(selected, Math.max(0, results.length - 1));
+  const boxWidth = Math.max(1, Math.floor(width * 0.6));
+  const { height: boxHeight, capacity } = paletteSize(
+    height,
+    step?.kind === "search" && step.tall === true,
+  );
+  /** Lines a read-only view shows, and how far it scrolls. */
+  const lineCapacity = Math.max(1, boxHeight - 3);
+  const lastLine = Math.max(0, readOnlyLines.length - lineCapacity);
+  const index = Math.min(
+    selected,
+    step?.kind === "readOnly" ? lastLine : Math.max(0, results.length - 1),
+  );
   const selection = useRef(index);
   selection.current = index;
   function change(query: string, selected: number) {
@@ -251,11 +262,6 @@ export function CommandCenter({
     stackRef.current = next;
     setStack(next);
   }
-  const boxWidth = Math.max(1, Math.floor(width * 0.6));
-  const { height: boxHeight, capacity } = paletteSize(
-    height,
-    step?.kind === "search" && step.tall === true,
-  );
   const start = Math.max(0, index - capacity + 1);
   function run(at: number) {
     const latest = stackRef.current.at(-1)?.query ?? rootRef.current.query;
@@ -331,7 +337,7 @@ export function CommandCenter({
             stroke,
             { cursor: selection.current, pendingG: false },
             step?.kind === "readOnly" ? readOnlyLines.length : results.length,
-            capacity,
+            step?.kind === "readOnly" ? lineCapacity : capacity,
           )
         : "pass";
     const target =
@@ -345,7 +351,12 @@ export function CommandCenter({
     if (step?.kind === "readOnly") {
       if (stroke.name === "escape") goBack();
       else if (target !== null)
-        change("", Math.max(0, Math.min(readOnlyLines.length - 1, target)));
+        change(
+          "",
+          step.follow && target >= lastLine
+            ? FOLLOW
+            : Math.max(0, Math.min(lastLine, target)),
+        );
       else return false;
       return true;
     }
@@ -458,13 +469,11 @@ export function CommandCenter({
         )}
         {step?.kind === "readOnly"
           ? readOnlyLines
-              .slice(
-                Math.max(0, selected - capacity + 1),
-                Math.max(0, selected - capacity + 1) + capacity,
-              )
-              .map((line) => (
+              .map((line, at) => ({ line, id: `line:${at}` }))
+              .slice(index, index + lineCapacity)
+              .map(({ line, id }) => (
                 <text
-                  key={line}
+                  key={id}
                   height={1}
                   wrapMode="none"
                   fg={foregroundProp(theme.fg)}

@@ -64,6 +64,9 @@ function fakeHost(initial: ScheduleSummary[]) {
     async create() {
       throw Error("unused");
     },
+    async update() {
+      throw Error("unused");
+    },
   };
   const host: ScheduleHost = {
     id: "h1",

@@ -321,7 +321,11 @@ it("saves the text as a draft when the pane closes before Ctrl-R is answered", a
   expect(test.renderer.root.findDescendantById("tab:agent:alpha")).toBeFalsy();
   await release();
   await press("H");
-  await settleUntil(app.lastFrame, "Alpha agent");
+  // The close notice in the status bar names the agent too; wait for the list's row.
+  await settleUntil(
+    () => app.lastFrame().trimEnd().split("\n").slice(0, -1).join("\n"),
+    "Alpha agent",
+  );
   await press("\r");
   await settleUntil(app.lastFrame, "hello alpha");
   await press("i", "!", "\r");

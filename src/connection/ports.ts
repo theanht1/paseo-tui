@@ -8,6 +8,7 @@ import type {
   PaseoAgentQueueWithdrawResult,
   PaseoProject,
   PaseoProviderSnapshotResult,
+  PaseoWorkspaceScript,
   TerminalStreamEvent,
 } from "@getpaseo/client";
 import type {
@@ -17,6 +18,7 @@ import type {
   SessionOutboundMessage,
   UploadedFileAttachment,
   UsageReportEntry,
+  WorkspaceSetupSnapshot,
 } from "@getpaseo/protocol/messages";
 import type {
   ScheduleRun,
@@ -43,6 +45,7 @@ export type {
   TerminalActivity,
   UsageReportEntry,
   WorkspaceLabelDefinition,
+  WorkspaceSetupSnapshot,
 };
 export interface HistoryEntry {
   agent: PaseoAgent;
@@ -87,6 +90,8 @@ export interface WorkspacePinPort {
 export interface UsagePort {
   /** `forceRefresh` bypasses the daemon's five-minute report cache. */
   list(options?: { forceRefresh?: boolean }): Promise<UsageReportEntry[]>;
+  /** Reports the daemon updates on its own; absent without `usageReportUpdates`. */
+  observe?(handler: (report: UsageReportEntry) => void): () => void;
 }
 export interface NewAgentScheduleConfig {
   provider: string;
@@ -107,6 +112,21 @@ export interface CreateScheduleInput {
   cron: string;
   target: ScheduleTargetInput;
 }
+/** Fields left out keep their value; a null setting goes back to the provider's default. */
+export interface UpdateScheduleInput {
+  name?: string | null;
+  prompt?: string;
+  /** Five-field cron expression. */
+  cron?: string;
+  /** Only for schedules that start a new agent. */
+  newAgent?: {
+    provider?: string;
+    model?: string | null;
+    modeId?: string | null;
+    thinkingOptionId?: string | null;
+    cwd?: string;
+  };
+}
 /** Daemon schedules: baseline RPCs, no server_info feature flag gates them. */
 export interface SchedulePort {
   list(): Promise<ScheduleSummary[]>;
@@ -117,6 +137,36 @@ export interface SchedulePort {
   runOnce(id: string): Promise<void>;
   remove(id: string): Promise<void>;
   create(input: CreateScheduleInput): Promise<ScheduleSummary>;
+  update(id: string, changes: UpdateScheduleInput): Promise<void>;
+}
+/** A script or service of the workspace's `paseo.json`, with its live state. */
+export type WorkspaceScript = PaseoWorkspaceScript;
+export interface WorkspaceScriptObserver {
+  /** The workspace's scripts after a change. */
+  scripts(scripts: readonly WorkspaceScript[]): void;
+  /** Changes may have been missed (watching just began or resumed): list them again. */
+  stale(): void;
+}
+/** Absent without the daemon's `workspaceScriptManagement`. */
+export interface WorkspaceScriptPort {
+  list(workspaceId: string): Promise<readonly WorkspaceScript[]>;
+  start(workspaceId: string, name: string): Promise<WorkspaceScript>;
+  /** Resolves once the script has ended. */
+  stop(workspaceId: string, name: string): Promise<WorkspaceScript>;
+  observe(workspaceId: string, observer: WorkspaceScriptObserver): () => void;
+}
+/** Absent without the daemon's `workspaceSetupObservation`. */
+export interface WorkspaceSetupPort {
+  /** Calls `update` with the setup so far (null when none ran), then on each change. */
+  observe(
+    workspaceId: string,
+    observer: {
+      update(setup: WorkspaceSetupSnapshot | null): void;
+      error(error: Error): void;
+    },
+  ): () => void;
+  /** Runs a setup the host blocked; null without `workspaceSetupRun`. */
+  runBlocked: ((workspaceId: string) => Promise<void>) | null;
 }
 /** A workspace terminal plus its daemon-reported title and activity (absent / null while unknown). */
 export interface TerminalEntry {

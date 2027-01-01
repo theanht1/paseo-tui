@@ -18,6 +18,7 @@ import type {
 } from "../command-center/registry.js";
 import { relativeDuration } from "../usage/usage-meters.js";
 import { cadenceLabel, parseCadence } from "./cadence.js";
+import { editScheduleStep, type ScheduleNewAgents } from "./edit-schedule.js";
 
 /** One host's schedules. */
 export interface ScheduleHost {
@@ -26,6 +27,8 @@ export interface ScheduleHost {
   port: SchedulePort;
   /** Why the host's schedules can't be read now (it is offline); null when they can. */
   unavailable(): string | null;
+  /** This host's providers and workspaces, for editing what a schedule starts. */
+  newAgents?(): ScheduleNewAgents;
 }
 export interface ScheduleDeps {
   /** Hosts the Schedules view lists; new schedules go to the first (the startup host). */
@@ -222,7 +225,7 @@ async function listed(
         ]
           .filter(Boolean)
           .join(" · "),
-        run: () => actionsStep(schedule, host.port, deps),
+        run: () => actionsStep(schedule, host, deps),
       }),
     );
   const unavailable = results.flatMap(({ host, reason }) =>
@@ -281,9 +284,10 @@ function confirmItem(
 }
 function actionsStep(
   schedule: ScheduleSummary,
-  port: SchedulePort,
+  host: ScheduleHost,
   deps: ScheduleDeps,
 ): CommandStep {
+  const { port } = host;
   const name = scheduleTitle(schedule);
   const items: CommandItem[] = [
     {
@@ -297,6 +301,21 @@ function actionsStep(
       group: GROUP,
       title: "Recent runs",
       run: () => runsStep(schedule.id, port, deps),
+    },
+    {
+      id: "schedule:edit",
+      group: GROUP,
+      title: "Edit…",
+      run: () =>
+        editScheduleStep(schedule, {
+          async update(id, changes) {
+            const offline = host.unavailable();
+            if (offline) throw Error(offline);
+            await port.update(id, changes);
+          },
+          notify: deps.notify,
+          ...(host.newAgents ? { newAgents: host.newAgents() } : {}),
+        }),
     },
   ];
   if (schedule.status === "active")

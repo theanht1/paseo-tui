@@ -1,6 +1,7 @@
 import type { ProviderUsageWindow } from "@getpaseo/protocol/messages";
 import type { UsageReportEntry } from "../../connection/ports.js";
 import type { UsageConfig, UsageSelection } from "../config/user-config.js";
+import { usageNames } from "./usage-names.js";
 
 type Report = UsageReportEntry["report"];
 type Available = Extract<Report, { status: "available" }>;
@@ -49,14 +50,13 @@ export function usageMeters(
   config?: UsageConfig,
 ): string {
   if (config) return configuredMeters(reports, now, config);
+  const named = usageNames(reports);
   return reports
     .flatMap((entry) => {
       if (entry.report.status !== "available") return [];
       const window = headline(entry.report.windows);
       if (!window) return [];
-      return [
-        `${entry.sourceLabel.toLowerCase()} ${headlineText(window, now)}`,
-      ];
+      return [`${named(entry).short} ${headlineText(window, now)}`];
     })
     .join("  ");
 }
@@ -75,11 +75,14 @@ function configuredMeters(
   now: number,
   config: UsageConfig,
 ): string {
+  const named = usageNames(reports);
   return [...config]
     .flatMap(([sourceId, selection]) =>
       reports
         .filter((entry) => entry.sourceId === sourceId)
-        .map((entry) => selectedText(entry, selection, now)),
+        .map((entry) =>
+          selectedText(entry, named(entry).short, selection, now),
+        ),
     )
     .filter((text) => text !== "")
     .join("  ");
@@ -116,12 +119,13 @@ function shownItems(
 }
 function selectedText(
   entry: UsageReportEntry,
+  name: string,
   selection: UsageSelection,
   now: number,
 ): string {
   const items = shownItems(entry, selection, now);
   return items.length
-    ? `${entry.sourceLabel.toLowerCase()} ${items.map((item) => item.text).join(" · ")}`
+    ? `${name} ${items.map((item) => item.text).join(" · ")}`
     : "";
 }
 
@@ -162,6 +166,7 @@ export function usageDetailRows(
   now: number,
   config?: UsageConfig,
 ): UsageRow[] {
+  const named = usageNames(reports);
   return reports.flatMap((entry): UsageRow[] => {
     const shown =
       config &&
@@ -177,7 +182,7 @@ export function usageDetailRows(
       ]
         .filter(Boolean)
         .join(" · ");
-    const name = entry.sourceLabel;
+    const name = named(entry).full;
     const report = entry.report;
     if (report.status !== "available")
       return [

@@ -264,3 +264,30 @@ test("a selected window without a percentage is marked hidden, matching the mete
     usageDetailRows([unmeasured], NOW, selection).map((row) => row.subtitle),
   ).toEqual(["id claude.blank · hidden", "id claude.five_hour"]);
 });
+
+test("each account of a provider gets its own meter and rows", () => {
+  const reports = ["ada", "bo"].map(
+    (name): UsageReportEntry => ({
+      ...claude,
+      id: `claude:secret-${name}`,
+      account: { label: `${name}@example.com` },
+    }),
+  );
+  expect(usageMeters(reports, NOW)).toBe(
+    "claude (ada) 62% · resets 3h  claude (bo) 62% · resets 3h",
+  );
+  const config: UsageConfig = new Map<string, UsageSelection>([
+    ["claude", ["session"]],
+  ]);
+  expect(usageMeters(reports, NOW, config)).toBe(
+    "claude (ada) 5h 62% · resets 3h  claude (bo) 5h 62% · resets 3h",
+  );
+  const rows = usageDetailRows(reports, NOW);
+  expect(rows.map((row) => row.title)).toEqual([
+    "Claude (ada@example.com) · Weekly 30%",
+    "Claude (ada@example.com) · 5-hour session 62%",
+    "Claude (bo@example.com) · Weekly 30%",
+    "Claude (bo@example.com) · 5-hour session 62%",
+  ]);
+  expect(rows.map((row) => row.subtitle).join()).not.toContain("secret");
+});

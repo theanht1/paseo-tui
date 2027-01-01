@@ -29,6 +29,8 @@ import {
   createWorkspaceLabelAdapter,
   createWorkspacePinAdapter,
   createWorkspaceReadAdapter,
+  createWorkspaceScriptAdapter,
+  createWorkspaceSetupAdapter,
   type DaemonAdapter,
   requireWorkspaceCapabilities,
 } from "./daemon-adapter.js";
@@ -48,6 +50,8 @@ import type {
   WorkspaceLabelPort,
   WorkspacePinPort,
   WorkspaceReadPort,
+  WorkspaceScriptPort,
+  WorkspaceSetupPort,
 } from "./ports.js";
 import {
   type HostTarget,
@@ -78,6 +82,10 @@ export interface Connection {
   workspaceRead: WorkspaceReadPort;
   /** Null when the daemon lacks `workspacePinning`. */
   workspacePins: WorkspacePinPort | null;
+  /** Null when the daemon lacks `workspaceScriptManagement`. */
+  workspaceScripts: WorkspaceScriptPort | null;
+  /** Null when the daemon lacks `workspaceSetupObservation`. */
+  workspaceSetup: WorkspaceSetupPort | null;
   schedules: ReturnType<typeof createScheduleAdapter>;
   terminalList: ReturnType<typeof createTerminalListAdapter>;
   projects: ProjectPort;
@@ -247,6 +255,8 @@ export async function connect(
     files: createHostFilesAdapter(daemon),
     workspaceRead: createWorkspaceReadAdapter(daemon),
     workspacePins: createWorkspacePinAdapter(daemon),
+    workspaceScripts: createWorkspaceScriptAdapter(daemon, api.workspaces),
+    workspaceSetup: createWorkspaceSetupAdapter(daemon),
     schedules: createScheduleAdapter(daemon),
     terminalList: createTerminalListAdapter(daemon),
     projects: createProjectAdapter(daemon),

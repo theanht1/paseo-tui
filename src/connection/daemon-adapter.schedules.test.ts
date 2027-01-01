@@ -1,4 +1,7 @@
-import type { UsageReportEntry } from "@getpaseo/protocol/messages";
+import type {
+  SessionOutboundMessage,
+  UsageReportEntry,
+} from "@getpaseo/protocol/messages";
 import type {
   ScheduleSummary,
   StoredSchedule,
@@ -24,16 +27,34 @@ const report: UsageReportEntry = {
 function usageDaemon(features: {
   usageSources?: boolean;
   providerUsageList?: boolean;
+  usageReportUpdates?: boolean;
 }) {
   const calls: unknown[] = [];
+  const feed: { emit: (message: SessionOutboundMessage) => void } = {
+    emit() {},
+  };
   const daemon: UsageDaemon = {
     getLastServerInfoMessage: () => ({ features }),
     async listUsageReports(options) {
       calls.push(options);
       return { requestId: "r", reports: [report] };
     },
+    observeEvents(events) {
+      calls.push(events);
+      return {
+        subscribe(observer) {
+          feed.emit = observer.update;
+          return () => {
+            feed.emit = () => {};
+          };
+        },
+        async release() {
+          calls.push("release");
+        },
+      };
+    },
   };
-  return { daemon, calls };
+  return { daemon, calls, feed };
 }
 test("usage is absent unless the daemon reports usage", () => {
   expect(createUsageAdapter(usageDaemon({}).daemon)).toBeNull();
@@ -47,6 +68,27 @@ test.each(["usageSources", "providerUsageList"])(
     expect(calls).toEqual([{ forceRefresh: true }]);
   },
 );
+test("usage updates are followed only when the daemon pushes them", () => {
+  expect(
+    createUsageAdapter(usageDaemon({ usageSources: true }).daemon)?.observe,
+  ).toBeUndefined();
+  const { daemon, calls, feed } = usageDaemon({
+    usageSources: true,
+    usageReportUpdates: true,
+  });
+  const seen: UsageReportEntry[] = [];
+  const stop = createUsageAdapter(daemon)?.observe?.((entry) => {
+    seen.push(entry);
+  });
+  feed.emit({
+    type: "status",
+    payload: { status: "usage_report_changed", report },
+  });
+  feed.emit({ type: "status", payload: { status: "something_newer" } });
+  expect(seen).toEqual([report]);
+  stop?.();
+  expect(calls).toEqual([["status.usage_report_changed"], "release"]);
+});
 
 const summary: ScheduleSummary = {
   id: "s1",
@@ -109,6 +151,16 @@ class FakeScheduleDaemon implements ScheduleDaemon {
       error: this.error,
     };
   }
+  async scheduleUpdate(
+    options: Parameters<ScheduleDaemon["scheduleUpdate"]>[0],
+  ) {
+    this.calls.push(["update", options]);
+    return {
+      requestId: "r",
+      schedule: this.error ? null : stored,
+      error: this.error,
+    };
+  }
 }
 test("schedules pass ids through and return payload data", async () => {
   const fake = new FakeScheduleDaemon();
@@ -164,6 +216,24 @@ test("creating a schedule sends a cron cadence and omits an empty name", async (
       },
     ],
   ]);
+});
+
+test("updating a schedule sends only the given fields and rejects on a payload error", async () => {
+  const fake = new FakeScheduleDaemon();
+  const schedules = createScheduleAdapter(fake);
+  await schedules.update("s1", { name: null, newAgent: { modeId: null } });
+  await schedules.update("s1", { cron: "0 3 * * *" });
+  expect(fake.calls).toEqual([
+    ["update", { id: "s1", name: null, newAgentConfig: { modeId: null } }],
+    [
+      "update",
+      { id: "s1", cadence: { type: "cron", expression: "0 3 * * *" } },
+    ],
+  ]);
+  fake.error = "Schedule not found";
+  await expect(schedules.update("s1", { prompt: "x" })).rejects.toThrow(
+    "Schedule not found",
+  );
 });
 
 test("terminal listings keep title and activity and drop unowned terminals", async () => {

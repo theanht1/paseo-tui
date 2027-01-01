@@ -6,14 +6,16 @@ import type {
   PaseoAgentQueueHandle,
   PaseoAgentQueueItem,
   PaseoProject,
+  PaseoWorkspaceScriptsHandle,
   SyncSnapshot,
   SyncStore,
 } from "@getpaseo/client";
 import type { createHostClient } from "@getpaseo/client/node";
-import type {
-  ProviderSubagentDescriptorPayload,
-  SessionOutboundMessage,
-  WorkspaceRecoveryState,
+import {
+  type ProviderSubagentDescriptorPayload,
+  type SessionOutboundMessage,
+  UsageReportChangedStatusPayloadSchema,
+  type WorkspaceRecoveryState,
 } from "@getpaseo/protocol/messages";
 import {
   type AgentToolsApi,
@@ -46,6 +48,7 @@ import type {
   TerminalStreamPort,
   TimelineCursor,
   UsagePort,
+  UsageReportEntry,
   WorkspaceLabelCursor,
   WorkspaceLabelDefinition,
   WorkspaceLabelEdit,
@@ -54,6 +57,9 @@ import type {
   WorkspacePinPort,
   WorkspaceReadPort,
   WorkspaceRecovery,
+  WorkspaceScriptPort,
+  WorkspaceSetupPort,
+  WorkspaceSetupSnapshot,
 } from "./ports.js";
 
 type Daemon = Pick<
@@ -878,8 +884,15 @@ export function createFileContentAdapter(
 type HostClient = ReturnType<typeof createHostClient>;
 export interface UsageDaemon extends Pick<HostClient, "listUsageReports"> {
   getLastServerInfoMessage(): {
-    features?: { usageSources?: boolean; providerUsageList?: boolean };
+    features?: {
+      usageSources?: boolean;
+      providerUsageList?: boolean;
+      usageReportUpdates?: boolean;
+    };
   } | null;
+  observeEvents(
+    events: ["status.usage_report_changed"],
+  ): EventObservation<SessionOutboundMessage>;
 }
 /** Usage meters need `usageSources` or `providerUsageList`; the client bridges the two. */
 export function createUsageAdapter(daemon: UsageDaemon): UsagePort | null {
@@ -890,6 +903,30 @@ export function createUsageAdapter(daemon: UsageDaemon): UsagePort | null {
     async list(options = {}) {
       return (await daemon.listUsageReports(options)).reports;
     },
+    ...(features.usageReportUpdates === true
+      ? { observe: (handler) => observeUsage(daemon, handler) }
+      : {}),
+  };
+}
+
+function observeUsage(
+  daemon: UsageDaemon,
+  handler: (report: UsageReportEntry) => void,
+): () => void {
+  const subscription = daemon.observeEvents(["status.usage_report_changed"]);
+  const unsubscribe = subscription.subscribe({
+    snapshot() {},
+    update(message) {
+      if (message.type !== "status") return;
+      const changed = UsageReportChangedStatusPayloadSchema.safeParse(
+        message.payload,
+      );
+      if (changed.success) handler(changed.data.report);
+    },
+  });
+  return () => {
+    unsubscribe();
+    void subscription.release().catch(() => {});
   };
 }
 
@@ -1052,6 +1089,7 @@ export type ScheduleDaemon = Pick<
   | "scheduleRunOnce"
   | "scheduleDelete"
   | "scheduleCreate"
+  | "scheduleUpdate"
 >;
 function checked<T extends { error: string | null }>(payload: T): T {
   if (payload.error) throw Error(payload.error);
@@ -1091,6 +1129,125 @@ export function createScheduleAdapter(daemon: ScheduleDaemon): SchedulePort {
       if (!schedule) throw Error("The daemon did not create the schedule");
       return schedule;
     },
+    async update(id, { name, prompt, cron, newAgent }) {
+      checked(
+        await daemon.scheduleUpdate({
+          id,
+          ...(name !== undefined ? { name } : {}),
+          ...(prompt !== undefined ? { prompt } : {}),
+          ...(cron !== undefined
+            ? { cadence: { type: "cron", expression: cron } }
+            : {}),
+          ...(newAgent ? { newAgentConfig: newAgent } : {}),
+        }),
+      );
+    },
+  };
+}
+
+interface EventObservation<M> {
+  subscribe(observer: {
+    snapshot(): void;
+    update(message: M): void;
+  }): () => void;
+  release(): Promise<void>;
+}
+export interface WorkspaceScriptDaemon {
+  getLastServerInfoMessage(): {
+    features?: { workspaceScriptManagement?: boolean };
+  } | null;
+  observeEvents(
+    events: ["script_status_update"],
+  ): EventObservation<SessionOutboundMessage>;
+}
+/** The part of `PaseoApi["workspaces"]` that scripts use. */
+export interface WorkspaceScriptHandles {
+  ref(workspaceId: string): { scripts: PaseoWorkspaceScriptsHandle };
+}
+export function createWorkspaceScriptAdapter(
+  daemon: WorkspaceScriptDaemon,
+  workspaces: WorkspaceScriptHandles,
+): WorkspaceScriptPort | null {
+  const features = daemon.getLastServerInfoMessage()?.features;
+  if (features?.workspaceScriptManagement !== true) return null;
+  const scripts = (workspaceId: string) => workspaces.ref(workspaceId).scripts;
+  return {
+    list: (workspaceId) => scripts(workspaceId).list(),
+    start: (workspaceId, name) => scripts(workspaceId).start(name),
+    stop: (workspaceId, name) => scripts(workspaceId).stop(name),
+    observe(workspaceId, observer) {
+      const subscription = daemon.observeEvents(["script_status_update"]);
+      const unsubscribe = subscription.subscribe({
+        snapshot: () => observer.stale(),
+        update(message) {
+          if (
+            message.type === "script_status_update" &&
+            message.payload.workspaceId === workspaceId
+          )
+            observer.scripts(message.payload.scripts);
+        },
+      });
+      return () => {
+        unsubscribe();
+        void subscription.release().catch(() => {});
+      };
+    },
+  };
+}
+
+export interface WorkspaceSetupDaemon {
+  getLastServerInfoMessage(): {
+    features?: {
+      workspaceSetupObservation?: boolean;
+      ownedSubscriptions?: boolean;
+      workspaceSetupRun?: boolean;
+    };
+  } | null;
+  observeWorkspaceSetup(workspaceId: string): {
+    subscribe(observer: {
+      snapshot(payload: { snapshot: WorkspaceSetupSnapshot | null }): void;
+      update(message: SessionOutboundMessage): void;
+      error(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  };
+  runWorkspaceSetup(workspaceId: string): Promise<{ error: string | null }>;
+}
+export function createWorkspaceSetupAdapter(
+  daemon: WorkspaceSetupDaemon,
+): WorkspaceSetupPort | null {
+  const features = daemon.getLastServerInfoMessage()?.features;
+  if (
+    features?.workspaceSetupObservation !== true ||
+    features.ownedSubscriptions !== true
+  )
+    return null;
+  return {
+    observe(workspaceId, observer) {
+      const subscription = daemon.observeWorkspaceSetup(workspaceId);
+      const unsubscribe = subscription.subscribe({
+        snapshot: ({ snapshot }) => observer.update(snapshot),
+        update(message) {
+          if (
+            message.type === "workspace_setup_progress" &&
+            message.payload.workspaceId === workspaceId
+          )
+            observer.update(message.payload);
+        },
+        error: (error) =>
+          observer.error(error instanceof Error ? error : Error(String(error))),
+      });
+      return () => {
+        unsubscribe();
+        void subscription.release().catch(() => {});
+      };
+    },
+    runBlocked:
+      features.workspaceSetupRun === true
+        ? async (workspaceId) => {
+            checked(await daemon.runWorkspaceSetup(workspaceId));
+          }
+        : null,
   };
 }
 

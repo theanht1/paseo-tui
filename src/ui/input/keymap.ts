@@ -61,6 +61,8 @@ export type Action =
         | "tab.createTerminal"
         | "tab.rename"
         | "tab.close"
+        /** Brings back the last tab closed in this run. */
+        | "tab.reopen"
         | "attention.next"
         | "sidebar.toggleGrouping"
         | "workspace.toggleRead"
@@ -294,7 +296,7 @@ export function dispatch(
   const candidate =
     mode.kind === "normal" &&
     mode.pending === "g" &&
-    ["g", "d", "s", "e", "o"].includes(key)
+    ["g", "d", "s", "e", "o", "r"].includes(key)
       ? `g ${key}`
       : key;
   const binding = bindings.find(

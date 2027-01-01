@@ -4,6 +4,8 @@ export interface StackEntry {
   query: string;
   selected: number;
 }
+/** Selects the last line however many there are. */
+export const FOLLOW = Number.MAX_SAFE_INTEGER;
 export function push(
   stack: readonly StackEntry[],
   step: CommandStep,
@@ -13,7 +15,7 @@ export function push(
     {
       step,
       query: step.kind === "input" ? (step.initial ?? "") : "",
-      selected: 0,
+      selected: step.kind === "readOnly" && step.follow ? FOLLOW : 0,
     },
   ];
 }

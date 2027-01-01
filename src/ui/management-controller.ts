@@ -15,6 +15,11 @@ import type { FileLink } from "./file-links/links.js";
 import { type HostScope, type HostsPort, hostSubtitle } from "./hosts/hosts.js";
 import type { ProjectPlacement } from "./hosts/merge.js";
 import { defaultBaseBranch } from "./workspace/base-branch.js";
+import {
+  closeOthersPlan,
+  closeOthersQuestion,
+  isViewOnlyTab,
+} from "./workspace/close-others.js";
 import { diffToolTab, diffToolTerminal } from "./workspace/diff-tool.js";
 import type { NewWorkspaceMemory } from "./workspace/new-workspace-memory.js";
 import { newTabInput } from "./workspace/tab-template.js";
@@ -74,6 +79,13 @@ export interface ManagementContext {
     file?: string;
   }): void;
   closed?(tab: WorkspaceTab): void;
+  /** The tab's workspace's tabs, and its main agent while main view is on (Close other tabs). */
+  siblings?(tab: WorkspaceTab): {
+    tabs: readonly WorkspaceTab[];
+    mainAgentId: string | null;
+  };
+  /** Shows a tab that stays open. */
+  show?(tab: WorkspaceTab): void;
   archived?(workspace: WorkspaceRow): void;
   /** Every host, to add projects and hosts on; absent with a single daemon (tests). */
   hosts?: HostsPort;
@@ -862,6 +874,45 @@ export function createManagementController(context: () => ManagementContext) {
     }
     publish({ ...snapshot, overlay: { kind: "confirm-close", tab } });
   }
+  /** Closes the workspace's other tabs, asking once when that archives agents or ends terminals. */
+  function closeOtherTabs(keep: WorkspaceTab | null = context().tab) {
+    if (!keep || snapshot.operation.kind === "running") return;
+    const siblings = context().siblings?.(keep);
+    if (!siblings) return;
+    const plan = closeOthersPlan(keep, siblings.tabs, siblings.mainAgentId);
+    close();
+    if (!plan.close.length) {
+      context().notify?.("No other tabs to close");
+      return;
+    }
+    const question = closeOthersQuestion(plan);
+    if (question)
+      wizard("Close other tabs", {
+        kind: "confirm",
+        title: "Confirm",
+        prepare: async () => question,
+        confirm: () => closeTabs(keep, plan.close),
+      });
+    else closeTabs(keep, plan.close);
+  }
+  function closeTabs(keep: WorkspaceTab, tabs: readonly WorkspaceTab[]) {
+    run("Closing other tabs…", async () => {
+      context().show?.(keep);
+      const failures: string[] = [];
+      for (const tab of tabs)
+        try {
+          if (!isViewOnlyTab(tab)) await actions().closeTab(tab);
+          context().closed?.(tab);
+        } catch (error) {
+          failures.push(
+            `${tabName(tab)}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      await context().refresh();
+      if (failures.length)
+        throw Error(`Could not close ${failures.join("; ")}`);
+    });
+  }
   function archiveWorkspace(workspace: WorkspaceRow) {
     if (snapshot.operation.kind === "running") return;
     publish({ ...snapshot, overlay: { kind: "confirm-archive", workspace } });
@@ -1175,6 +1226,7 @@ export function createManagementController(context: () => ManagementContext) {
     renameTab,
     renameCurrentTab,
     closeTab,
+    closeOtherTabs,
     archiveWorkspace,
     transferWorkspace,
     confirmArchiveWorkspace,

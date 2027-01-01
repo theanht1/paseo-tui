@@ -121,6 +121,7 @@ function connectionTo(name: string, agents: PaseoAgent[]) {
       runOnce: unexpected,
       remove: unexpected,
       create: unexpected,
+      update: unexpected,
     },
   };
   const host: LiveHost<{ session: HostSession }> = {

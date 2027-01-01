@@ -173,6 +173,7 @@ The UI starts in normal mode. `i` or `a` in a timeline enters insert mode; `Esc`
 | Normal                     | `g s`                                      | Send the Hunk review to the workspace's agent      |
 | Normal                     | `g e`                                      | Open workspace in editor                           |
 | Normal                     | `g o`                                      | Open terminals and editors in all workspaces       |
+| Normal                     | `g r`                                      | Reopen the last closed tab (again: the one before) |
 | Normal                     | `H`                                        | Session history                                    |
 | Normal pane                | `t`                                        | Jump to a prompt in this session                   |
 | Normal pane                | `F`                                        | Open a file (preview or editor) or link by hint    |
@@ -279,7 +280,7 @@ The subagents (`s`), background work (`b`), and heartbeats (`h`) popups and ques
 
 Click an agent to select it and click the selected row to open it. Click tool and reasoning headers to expand them; the mouse wheel scrolls the timeline.
 
-Right-click a workspace row for a menu of **Rename** (`r`), **Pin** / **Unpin** (`p`, when its host has `workspacePinning`), **Mark as read** / **Mark as unread** (`m`, the same toggle as `m` in the sidebar; hidden while the workspace is running or waiting on you), **Labels…** (`l`; edits the labels of the clicked workspace) and **Archive workspace** (`a`); right-click a tab for **Rename**. Move with `j` / `k` (or the arrow keys, `Ctrl-N` / `Ctrl-P`, `g g` / `G`), press `Enter` or a row's letter to run it, `Esc` or `q` to close.
+Right-click a workspace row for a menu of **Rename** (`r`), **Pin** / **Unpin** (`p`, when its host has `workspacePinning`), **Mark as read** / **Mark as unread** (`m`, the same toggle as `m` in the sidebar; hidden while the workspace is running or waiting on you), **Labels…** (`l`; edits the labels of the clicked workspace) and **Archive workspace** (`a`); right-click a tab for **Rename** and **Close other tabs** (`o`). Move with `j` / `k` (or the arrow keys, `Ctrl-N` / `Ctrl-P`, `g g` / `G`), press `Enter` or a row's letter to run it, `Esc` or `q` to close.
 
 ### Timeline details
 
@@ -415,7 +416,7 @@ The focused pane shows `Loading…` for up to ten seconds while it waits for the
 
 ### Provider usage
 
-When the daemon reports usage (`usageSources` or `providerUsageList` in `server_info.features`), the status bar ends with a compact meter per provider, such as `claude 62% · resets 3h`: the provider's summary window, or else its most-used window. It refreshes every minute, and the daemon caches reports for five minutes. Providers that report no quota are left out. **Provider usage** in the Command Center lists every window, balance and reset time, plus unavailable or failed reports. **Refresh now** bypasses the daemon cache.
+When the daemon reports usage (`usageSources` or `providerUsageList` in `server_info.features`), the status bar ends with a compact meter per provider, such as `claude 62% · resets 3h`: the provider's summary window, or else its most-used window. It refreshes every minute, and the daemon caches reports for five minutes. Providers that report no quota are left out. When a provider has several accounts (Paseo 0.23 or newer), each gets its own meter and rows, named after the provider set up for it or its account: `claude 62%  claude (work) 30%` in the status bar, `Claude (Work) (ada@example.com) · Weekly 30%` in the list. With `usageReportUpdates`, changes the daemon notices itself show at once. **Provider usage** in the Command Center lists every window, balance and reset time, plus unavailable or failed reports. **Refresh now** bypasses the daemon cache.
 
 ### Context window
 
@@ -423,13 +424,27 @@ When the focused agent reports token usage, the status bar shows `ctx 42% 84k/20
 
 ### Schedules
 
-**Schedules…** lists the daemon's schedules with name, cadence, target, next run and paused state. Pick one to **Inspect** it, view **Recent runs** (selecting a run opens its agent), **Pause…** / **Resume…**, **Run now…** or **Delete…**. Each action that changes a schedule waits for `y` before it runs, and its result appears in the status bar.
+**Schedules…** lists the daemon's schedules with name, cadence, target, next run and paused state. Pick one to **Inspect** it, view **Recent runs** (selecting a run opens its agent), **Edit…** it, **Pause…** / **Resume…**, **Run now…** or **Delete…**. Each action that changes a schedule waits for `y` before it runs, and its result appears in the status bar.
+
+**Edit…** lists the schedule's name, prompt, cadence and, when it starts a new agent, its workspace and agent, each with the current value. Change any of them, then pick **Save changes**; fields you leave alone keep their value. Heartbeats, like in the app, can only change their cadence.
 
 **New schedule…** asks for a cadence (`5m`, `2h`, `1d`, or a five-field cron such as `0 9 * * 1-5`), then a target: the focused agent, another existing agent, or a new agent in a workspace (provider, model, mode and title, as in **New agent with provider…**). It then asks for the prompt sent on each run and an optional name, and shows a summary to confirm. Intervals are sent as cron expressions, so an interval must divide evenly into an hour or a day (`7m` is rejected). Schedule requests are baseline daemon RPCs, so no feature flag gates them.
 
 ### Tab strip
 
 Each pane has its own tab strip. Tabs share its width equally, between 12 and 32 columns; when they no longer fit at 12 the strip scrolls to keep the selected tab in view. A tab shows its status dot, a kind icon (`❯` agent, `▣` terminal, `◆` subagent), its name (truncated with `…`) and `×` to close it. The selected tab is bold with an accent bar on its left edge; strips of unfocused panes are dimmed. The `tabStripBg`, `tabBg`, `tabActiveBg` and `tabActiveFg` theme colors restyle it.
+
+**Close other tabs** (right-click a tab, or the Command Center for the focused one) closes the workspace's other tabs. Closing an agent tab archives the agent, so it first asks, saying how many agents will be archived, how many of them are running and how many terminals will close. The main agent of the main view stays, and so does the parent of an agent that stays, because archiving a parent archives its subagents.
+
+`g r` (or **Reopen closed tab**) brings back the last tab closed since paseo-tui started: an agent is unarchived and opened, a subagent's tab is opened again. Press it again to go further back. Closed terminals are gone and are skipped.
+
+### Workspace scripts
+
+**Workspace scripts…** in the Command Center lists the scripts and services of the selected workspace's `paseo.json` with their live state: running or not, the last exit code, and a service's health and address. Pick one to **Run**, **Restart** or **Stop** it, **View terminal** (its output, as a tab), **View service** in the browser or **Copy URL**. Needs a daemon with `workspaceScriptManagement`.
+
+### Setup log
+
+**Show setup log** in the Command Center follows a worktree's `paseo.json` setup: each command with its status and duration, then the output. When Paseo blocked the setup because the workspace comes from someone else's pull request, **Run setup…** shows the commands that would run and asks before running them. Needs a daemon with `workspaceSetupObservation` (and `workspaceSetupRun` to run a blocked setup).
 
 ### Terminal activity
 

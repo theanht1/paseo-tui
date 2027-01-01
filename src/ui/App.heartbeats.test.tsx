@@ -67,6 +67,9 @@ function fakeSchedules(initial: ScheduleSummary[]) {
     async create() {
       throw Error("unused");
     },
+    async update() {
+      throw Error("unused");
+    },
   };
   const host: ScheduleHost = {
     id: "local",

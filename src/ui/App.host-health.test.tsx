@@ -151,6 +151,7 @@ const schedules: SchedulePort = {
   resume: async () => {},
   runOnce: async () => {},
   remove: async () => {},
+  update: async () => {},
   create: async () => {
     throw Error("Unexpected");
   },

@@ -114,6 +114,8 @@ export function createSession(
     history: connection.history,
     workspaceRead: connection.workspaceRead,
     workspacePins: connection.workspacePins,
+    workspaceScripts: connection.workspaceScripts,
+    workspaceSetup: connection.workspaceSetup,
     schedules: connection.schedules,
     completions: connection.completions,
     directories: connection.directories,

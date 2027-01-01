@@ -25,6 +25,7 @@ export interface MenuActions {
   /** Whether splitting panes is allowed (off in main view). */
   canSplit?(): boolean;
   split?(tab: WorkspaceTab, direction: "right" | "down"): void;
+  closeOthers(tab: WorkspaceTab): void;
 }
 
 /** The context menu's rows for a right-clicked target, in display order. */
@@ -74,6 +75,13 @@ export function menuItems(
             },
           ]
         : []),
+      {
+        id: "close-others",
+        title: "Close other tabs",
+        shortcut: "o",
+        tone: "danger",
+        run: () => actions.closeOthers(tab),
+      },
     ];
   }
   const { workspace } = target;

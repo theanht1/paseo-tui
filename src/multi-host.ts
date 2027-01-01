@@ -15,6 +15,8 @@ import type {
   TerminalStreamPort,
   WorkspacePinPort,
   WorkspaceReadPort,
+  WorkspaceScriptPort,
+  WorkspaceSetupPort,
 } from "./connection/ports.js";
 import type { LiveHost } from "./hosts.js";
 import {
@@ -50,6 +52,11 @@ import type { ExternalStore } from "./ui/use-store.js";
 import type { WorkspaceActions } from "./ui/workspace/workspace-actions.js";
 import type { DirectorySnapshot } from "./ui/workspace/workspace-directory.js";
 import type { WorkspaceTab } from "./ui/workspace/workspaces.js";
+import {
+  serviceUrl,
+  type WorkspaceScripts,
+} from "./ui/workspace-runtime/workspace-scripts.js";
+import type { WorkspaceSetups } from "./ui/workspace-runtime/workspace-setup.js";
 
 /** What the merged window needs from one host's session. */
 export interface HostSession {
@@ -80,6 +87,10 @@ export interface HostSession {
   workspaceRead?: WorkspaceReadPort | undefined;
   /** Null when the daemon lacks `workspacePinning`. */
   workspacePins?: WorkspacePinPort | null | undefined;
+  /** Null when the daemon lacks `workspaceScriptManagement`. */
+  workspaceScripts?: WorkspaceScriptPort | null | undefined;
+  /** Null when the daemon lacks `workspaceSetupObservation`. */
+  workspaceSetup?: WorkspaceSetupPort | null | undefined;
   schedules: SchedulePort;
   /** Absent when the daemon lacks `workspaceLabels`. */
   labels?: LabelCatalog | undefined;
@@ -498,6 +509,64 @@ export function createMultiHost(
       await port.setPinned(workspaceId, pinned);
     },
   };
+  function scriptsOf(workspaceId: string): WorkspaceScriptPort {
+    const host = owner(workspaceId);
+    const port = host.live.session.workspaceScripts;
+    if (!port)
+      throw Error(
+        `Update the Paseo daemon on ${host.label} to use workspace scripts (workspaceScriptManagement)`,
+      );
+    return port;
+  }
+  const workspaceScripts: WorkspaceScripts = {
+    list: async (id) => scriptsOf(id).list(id),
+    start: async (id, name) => scriptsOf(id).start(id, name),
+    stop: async (id, name) => scriptsOf(id).stop(id, name),
+    /** Silent where `list` fails with why: the host is offline or too old. */
+    observe(id, observer) {
+      const host = find(id);
+      const port =
+        host && online(host) ? host.live.session.workspaceScripts : null;
+      return port?.observe(id, observer) ?? (() => {});
+    },
+    serviceUrl: (id, port) => serviceUrl(known(id).id, port),
+  };
+  function setupOf(workspaceId: string): WorkspaceSetupPort {
+    const host = owner(workspaceId);
+    const port = host.live.session.workspaceSetup;
+    if (!port)
+      throw Error(
+        `Update the Paseo daemon on ${host.label} to use setup logs (workspaceSetupObservation)`,
+      );
+    return port;
+  }
+  const workspaceSetup: WorkspaceSetups = {
+    supported: (id) => find(id)?.live.session.workspaceSetup != null,
+    canRun: (id) => find(id)?.live.session.workspaceSetup?.runBlocked != null,
+    observe(id, observer) {
+      try {
+        return setupOf(id).observe(id, observer);
+      } catch (error) {
+        observer.error(error instanceof Error ? error : Error(String(error)));
+        return () => {};
+      }
+    },
+    async runBlocked(id) {
+      const { runBlocked } = setupOf(id);
+      if (!runBlocked)
+        throw Error(
+          "Update the Paseo daemon to use Run setup (workspaceSetupRun)",
+        );
+      await runBlocked(id);
+    },
+    async readConfig(id, directory) {
+      const { bytes } = await owner(id).live.session.fileContent.read(
+        `${directory.replace(/[\\/]$/, "")}/paseo.json`,
+        { maxBytes: 256 * 1024 },
+      );
+      return new TextDecoder().decode(bytes);
+    },
+  };
   const actions = (host: Host) => host.live.session.management;
   const startup = {
     status: combineStores({
@@ -529,6 +598,16 @@ export function createMultiHost(
         port: host.live.session.schedules,
         unavailable: () =>
           online(host) ? null : `${host.label} is offline, reconnecting…`,
+        newAgents: () => ({
+          configure: host.live.session.agentsPort,
+          workspaces: host.live.session.directory
+            .getSnapshot()
+            .workspaces.map((workspace) => ({
+              key: workspace.id,
+              cwd: workspace.workspaceDirectory ?? workspace.projectRootPath,
+              label: workspace.title || workspace.name,
+            })),
+        }),
       })),
   };
 
@@ -785,6 +864,8 @@ export function createMultiHost(
     },
     workspaceRead,
     workspacePins,
+    workspaceScripts,
+    workspaceSetup,
     clearAttention: async (agentId: string) =>
       owner(agentId).live.session.clearAttention(agentId),
     /** The agent's host is reached over the network rather than this machine's Paseo home. */

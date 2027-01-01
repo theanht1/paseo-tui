@@ -87,6 +87,8 @@ export interface BuiltinContext {
   read?: ReadContext;
   /** Pin workspace / Unpin workspace for the selected workspace. */
   pins?: PinContext;
+  /** Scripts, setup log and tab commands of the open workspace. */
+  workspaceItems?: readonly CommandItem[];
   /** Labels… for the selected workspace and Filter by label…. */
   labels?: LabelCommandContext;
   /** Workspace, project and host management (each opens its own dialog). */
@@ -338,6 +340,7 @@ export function builtinSource(context: BuiltinContext): CommandSource {
       if (context.manage) items.push(...manageCommands(context.manage));
       if (context.read) items.push(...readCommands(context.read));
       if (context.pins) items.push(...pinCommands(context.pins));
+      if (context.workspaceItems) items.push(...context.workspaceItems);
       if (context.labels) items.push(...labelCommands(context.labels));
       if (context.schedules) items.push(...scheduleCommands(context.schedules));
       if (context.usage)

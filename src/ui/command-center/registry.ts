@@ -156,6 +156,8 @@ export type CommandStep =
       kind: "readOnly";
       title: string;
       lines(): readonly string[];
+      /** Opens at the last line and stays there as lines are added (a running log). */
+      follow?: true;
       subscribe?(listener: () => void): () => void;
     }
   | {

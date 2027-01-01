@@ -81,3 +81,40 @@ test("closing stops polling", async () => {
   await vi.advanceTimersByTimeAsync(180_000);
   expect(port.calls).toHaveLength(1);
 });
+
+test("a pushed report replaces the same account's older one only", async () => {
+  const port = new FakeUsage();
+  let push: (report: UsageReportEntry) => void = () => {};
+  const stop = vi.fn();
+  const store = createUsageStore(
+    {
+      list: (options) => port.list(options),
+      observe(handler) {
+        push = handler;
+        return stop;
+      },
+    },
+    60_000,
+  );
+  port.next = [
+    { ...report("work"), defaultEnabled: false },
+    report("personal"),
+  ];
+  await vi.advanceTimersByTimeAsync(0);
+  const seen = vi.fn();
+  store.subscribe(seen);
+
+  push({ ...report("work"), fetchedAt: "2026-11-03T00:00:00Z" });
+  push({ ...report("unknown"), fetchedAt: "2026-11-05T00:00:00Z" });
+  expect(seen).not.toHaveBeenCalled();
+
+  const newer = { ...report("work"), fetchedAt: "2026-11-05T00:00:00Z" };
+  push(newer);
+  expect(seen).toHaveBeenCalledTimes(1);
+  expect(store.getSnapshot()).toEqual({
+    kind: "ready",
+    reports: [{ ...newer, defaultEnabled: false }, report("personal")],
+  });
+  store.close();
+  expect(stop).toHaveBeenCalled();
+});

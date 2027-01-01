@@ -23,3 +23,8 @@ export function paletteSize(
     capacity: Math.max(1, Math.floor((height - CHROME_ROWS - 1) / 2)),
   };
 }
+
+/** Columns the Command Center has for text in a terminal this wide. */
+export function paletteColumns(terminalWidth: number): number {
+  return Math.max(1, Math.floor(terminalWidth * 0.6) - 2);
+}

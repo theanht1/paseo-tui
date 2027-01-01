@@ -4,6 +4,8 @@ import type {
   HostConnectionState,
   SchedulePort,
   WorkspaceLabelDefinition,
+  WorkspaceScriptPort,
+  WorkspaceSetupPort,
 } from "./connection/ports.js";
 import type { LiveHost } from "./hosts.js";
 import {
@@ -66,6 +68,8 @@ function host(
     labels?: LabelCatalog;
     queues?: AgentQueues;
     agentTools?: HostSession["agentTools"];
+    workspaceScripts?: WorkspaceScriptPort;
+    workspaceSetup?: WorkspaceSetupPort;
   },
 ): LiveHost<{ session: HostSession }> {
   const { calls } = options;
@@ -194,6 +198,8 @@ function host(
         : null,
     ...(options.usage ? { usage: options.usage } : {}),
     ...(options.labels ? { labels: options.labels } : {}),
+    workspaceScripts: options.workspaceScripts ?? null,
+    workspaceSetup: options.workspaceSetup ?? null,
     schedules: options.schedules ?? {
       list: unexpected,
       inspect: unexpected,
@@ -203,6 +209,7 @@ function host(
       runOnce: unexpected,
       remove: unexpected,
       create: unexpected,
+      update: unexpected,
     },
   };
   return { id, label: id === "home" ? "local" : "Build", live: { session } };
@@ -220,6 +227,8 @@ function setup(
     labels?: LabelCatalog;
     queues?: AgentQueues;
     agentTools?: HostSession["agentTools"];
+    workspaceScripts?: WorkspaceScriptPort;
+    workspaceSetup?: WorkspaceSetupPort;
   } = {},
 ) {
   const calls: string[] = [];
@@ -605,6 +614,7 @@ function schedulesNamed(name: string): SchedulePort {
     runOnce: none,
     remove: none,
     create: none,
+    update: none,
   };
 }
 
@@ -1031,4 +1041,73 @@ it("sends agent operations to the owning host, an imported agent included", asyn
 it("refuses agent operations on an offline host at once", () => {
   const { multi } = setup({ status: fixed({ status: "disconnected" }) });
   expect(() => multi.agentTools.forAgent("a2")).toThrow("Build is offline");
+});
+
+function runtimePorts() {
+  const seen: string[] = [];
+  const workspaceScripts: WorkspaceScriptPort = {
+    async list(id) {
+      seen.push(`list ${id}`);
+      return [];
+    },
+    start: unexpected,
+    stop: unexpected,
+    observe(id) {
+      seen.push(`observe ${id}`);
+      return () => {};
+    },
+  };
+  const workspaceSetup: WorkspaceSetupPort = {
+    observe(id) {
+      seen.push(`setup ${id}`);
+      return () => {};
+    },
+    async runBlocked(id) {
+      seen.push(`run ${id}`);
+    },
+  };
+  return { seen, workspaceScripts, workspaceSetup };
+}
+const ignored = { scripts() {}, stale() {} };
+
+it("sends workspace scripts and setup to the workspace's host", async () => {
+  const { seen, ...ports } = runtimePorts();
+  const { multi } = setup(ports);
+  await multi.workspaceScripts.list("w2");
+  multi.workspaceScripts.observe("w2", ignored);
+  multi.workspaceSetup.observe("w2", { update() {}, error() {} });
+  await multi.workspaceSetup.runBlocked("w2");
+  expect(seen).toEqual(["list w2", "observe w2", "setup w2", "run w2"]);
+  await expect(multi.workspaceScripts.list("w1")).rejects.toThrow(
+    "Update the Paseo daemon on local to use workspace scripts",
+  );
+  expect(multi.workspaceSetup.supported("w1")).toBe(false);
+});
+
+it("fails workspace scripts and setup at once while their host is offline", async () => {
+  const { seen, ...ports } = runtimePorts();
+  const { multi } = setup({ ...ports, status: connection(DROPPED) });
+  await expect(multi.workspaceScripts.list("w2")).rejects.toThrow(
+    "Build is offline",
+  );
+  multi.workspaceScripts.observe("w2", ignored);
+  const errors: string[] = [];
+  multi.workspaceSetup.observe("w2", {
+    update() {},
+    error: (error) => errors.push(error.message),
+  });
+  await expect(multi.workspaceSetup.runBlocked("w2")).rejects.toThrow(
+    "Build is offline",
+  );
+  expect(errors.join()).toContain("Build is offline");
+  expect(seen).toEqual([]);
+});
+
+it("offers each host's own workspaces when editing its schedules", () => {
+  const { multi } = setup();
+  expect(
+    multi.schedules
+      .hosts()
+      .map((entry) => entry.newAgents?.().workspaces.map(({ key }) => key)),
+  ).toEqual([["w1"], ["w2"]]);
 });

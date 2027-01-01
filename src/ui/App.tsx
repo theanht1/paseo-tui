@@ -118,11 +118,13 @@ import {
   type LabelCommandContext,
   workspaceLabelsStep,
 } from "./command-center/label-commands.js";
+import { paletteColumns } from "./command-center/palette-size.js";
 import {
   PINS_UNSUPPORTED,
   type WorkspacePinActions,
 } from "./command-center/pin-commands.js";
 import {
+  type CommandItem,
   type CommandRegistry,
   type CommandStep,
   createCommandRegistry,
@@ -292,6 +294,11 @@ import {
   TimelineView,
 } from "./timeline/TimelineView.js";
 import { type ExternalStore, useStore } from "./use-store.js";
+import {
+  type ClosedTab,
+  closedTab,
+  takeClosed,
+} from "./workspace/closed-tabs.js";
 import { DEFAULT_DIFF_TOOL, diffToolTab } from "./workspace/diff-tool.js";
 import {
   REVIEW_PROMPT,
@@ -328,12 +335,21 @@ import {
   type SubagentTab,
   subagentTab,
   tabMove,
+  tabName,
   tabWorkspaceId,
   type WorkspaceRow,
   type WorkspaceTab,
   workspaceMove,
   workspaceTabs,
 } from "./workspace/workspaces.js";
+import {
+  type WorkspaceScripts,
+  workspaceScriptsCommand,
+} from "./workspace-runtime/workspace-scripts.js";
+import {
+  type WorkspaceSetups,
+  workspaceSetupCommand,
+} from "./workspace-runtime/workspace-setup.js";
 export interface AppProps {
   label: string;
   connection: ExternalStore<ConnectionState>;
@@ -362,6 +378,10 @@ export interface AppProps {
   workspaceRead?: WorkspaceReadActions;
   /** Pins workspaces to the sidebar top; absent without a daemon connection. */
   workspacePins?: WorkspacePinActions;
+  /** Scripts and services of each workspace's `paseo.json`. */
+  workspaceScripts?: WorkspaceScripts;
+  /** Setup progress and output of each workspace. */
+  workspaceSetup?: WorkspaceSetups;
   /** Slash-command and @file suggestions for the prompt. */
   completions?: CompletionPort;
   /** Daemon-side directory listings; enables file links in timelines. */
@@ -467,6 +487,8 @@ export function App({
   clearAttention = async () => {},
   workspaceRead,
   workspacePins,
+  workspaceScripts,
+  workspaceSetup,
   completions,
   directories,
   agentFiles,
@@ -683,6 +705,8 @@ export function App({
   >(new Map());
   /** Agents restored from the Workspace archived callout, opened once their workspace is back. */
   const restoring = useRef(new Set<string>());
+  /** Tabs closed in this run, oldest first (Reopen closed tab). */
+  const closedStack = useRef<readonly ClosedTab[]>([]);
   const archivedList = useMemo(
     () => [...archivedViews.values()],
     [archivedViews],
@@ -1742,6 +1766,61 @@ export function App({
         )
       : tabs;
   }
+  function rememberClosed(tab: WorkspaceTab) {
+    const closed = closedTab(tab);
+    if (!closed) return;
+    closedStack.current = [...closedStack.current, closed];
+    const key = shortcut({ type: "tab.reopen" });
+    if (closed.kind === "agent" && key)
+      setNotice({ text: `Closed ${tabName(tab)} · ${key} reopens it` });
+  }
+  function reopenClosedTab() {
+    const taken = takeClosed(closedStack.current, (closed) => {
+      if (closed.kind !== "subagent")
+        return !viewable.some((agent) => agent.id === closed.agent.id);
+      return (
+        !subagentTabs.some((tab) => tab.key === closed.key) &&
+        viewable.some((agent) => agent.id === closed.descriptor.parentAgentId)
+      );
+    });
+    if (!taken) {
+      setNotice({ text: "No closed tab to reopen" });
+      return;
+    }
+    const { tab: closed, rest } = taken;
+    closedStack.current = rest;
+    if (closed.kind === "subagent") {
+      setSubagentTabs((previous) => [...previous, closed]);
+      openTab(closed);
+      return;
+    }
+    const { agent } = closed;
+    if (closed.kind === "archived") {
+      openFromHistory({ agent, projectName: null, workspaceName: null });
+      return;
+    }
+    if (!history) {
+      closedStack.current = [...rest, closed];
+      setNotice({ text: "No host is connected" });
+      return;
+    }
+    setNotice({ text: `Reopening ${agentName(agent)}…` });
+    history
+      .unarchive(agent)
+      .then(() => refresh?.())
+      .then(
+        () => {
+          restoring.current.add(agent.id);
+          reopenAgentTab(agent.id);
+        },
+        (error: unknown) => {
+          closedStack.current = [...closedStack.current, closed];
+          setNotice({
+            text: `! Could not reopen ${agentName(agent)}: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        },
+      );
+  }
   const managementInputs: ManagementContext = {
     projects: directoryState.projects,
     agents: flat,
@@ -1773,7 +1852,17 @@ export function App({
     archived(workspace) {
       setArchivedWorkspaces((previous) => new Set([...previous, workspace.id]));
     },
+    siblings: (tab) => {
+      const id = tabWorkspaceId(tab);
+      const main = id === null ? undefined : mainViews.get(id);
+      return {
+        tabs: paneTabs(id),
+        mainAgentId: main?.on ? main.mainAgentId : null,
+      };
+    },
+    show: openTab,
     closed(tab) {
+      rememberClosed(tab);
       if (tab.kind === "agent" && archivedViews.has(tab.agent.id)) {
         setArchivedViews((previous) =>
           removeArchivedView(previous, tab.agent.id),
@@ -1983,6 +2072,9 @@ export function App({
         break;
       case "tab.close":
         manager.closeTab();
+        break;
+      case "tab.reopen":
+        reopenClosedTab();
         break;
       case "tab.createTerminal":
         setHelp(false);
@@ -2709,6 +2801,80 @@ export function App({
       },
     };
   }
+  /** A script's terminal, which the directory may not list yet. */
+  async function openScriptTerminal(id: string) {
+    const listed = () =>
+      directory.getSnapshot().terminals.find((terminal) => terminal.id === id);
+    try {
+      if (!listed()) await refresh?.();
+      const terminal = listed();
+      if (!terminal) throw Error("The script's terminal has ended");
+      openTerminalsContext().open({
+        kind: "terminal",
+        key: `terminal:${id}`,
+        terminal,
+      });
+    } catch (error) {
+      reportFailure(error);
+    }
+  }
+  /** Scripts and setup log of the open workspace. */
+  function workspaceItems(): CommandItem[] {
+    const workspace = workspaces.find((row) => row.id === activeWorkspaceId);
+    if (!workspace) return [];
+    const { id } = workspace;
+    const name = workspace.title || workspace.name;
+    const notify = (text: string) => setNotice({ text });
+    const focusedTab = managementInputs.tab;
+    return [
+      ...(focusedTab
+        ? [
+            {
+              id: "close-other-tabs",
+              group: "Actions" as const,
+              title: "Close other tabs",
+              subtitle: `Keep ${tabName(focusedTab)}`,
+              keywords: ["close", "archive", "others", "tabs"],
+              run(): undefined {
+                manager.closeOtherTabs(focusedTab);
+              },
+            },
+          ]
+        : []),
+      ...(workspaceScripts
+        ? [
+            workspaceScriptsCommand({
+              workspace: { id, name },
+              scripts: workspaceScripts,
+              terminalOpen: (terminalId) =>
+                directory
+                  .getSnapshot()
+                  .terminals.some((terminal) => terminal.id === terminalId),
+              openTerminal: (terminalId) => void openScriptTerminal(terminalId),
+              openUrl: (url) => openLink(id, { kind: "url", raw: url, url }),
+              copy,
+              notify,
+            }),
+          ]
+        : []),
+      ...(workspaceSetup &&
+      (workspace.setupStatus != null || !workspaceSetup.supported(id))
+        ? [
+            workspaceSetupCommand({
+              workspace: {
+                id,
+                name,
+                directory:
+                  workspace.workspaceDirectory ?? workspace.projectRootPath,
+              },
+              setup: workspaceSetup,
+              columns: () => paletteColumns(renderer.width),
+              notify,
+            }),
+          ]
+        : []),
+    ];
+  }
   function manageCommands(): ManageCommands {
     return {
       workspace:
@@ -2928,6 +3094,7 @@ export function App({
       paths: workspacePaths(),
       manage: manageCommands(),
       labels: labelContext(),
+      workspaceItems: workspaceItems(),
       read: workspaceRead && {
         workspace: selectedWorkspace,
         action: selectedWorkspace ? readActionFor(selectedWorkspace) : null,

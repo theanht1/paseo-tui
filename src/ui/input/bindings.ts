@@ -674,6 +674,12 @@ export const BINDINGS: readonly Binding[] = [
     description: "Open terminals and editors in all workspaces",
   },
   {
+    keys: "g r",
+    modes: ["normal"],
+    action: { type: "tab.reopen" },
+    description: "Reopen closed tab",
+  },
+  {
     keys: "F",
     modes: ["normal"],
     context: "pane",

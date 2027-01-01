@@ -758,3 +758,14 @@ test("Close pane carries delete/split keywords and split open actions are in the
     expect(entry?.shortcut).toBe("");
   }
 });
+test("g r reopens the last closed tab anywhere, and a plain r still renames", () => {
+  const g = { kind: "normal", pending: "g" } as const;
+  for (const context of ["sidebar", "others", "pane"] as const) {
+    expect(dispatch(g, context, key("r")).action).toEqual({
+      type: "tab.reopen",
+    });
+    expect(dispatch(normal, context, key("r")).action).toEqual({
+      type: "tab.rename",
+    });
+  }
+});

@@ -50,6 +50,25 @@ export function createUsageStore(
     inflight = run;
     return run;
   }
+  /** Like the app: only replaces a listed report that was fetched earlier. */
+  function applyPushed(pushed: UsageReportEntry) {
+    if (closed || snapshot.kind === "loading") return;
+    const shown = snapshot.reports.find((entry) => entry.id === pushed.id);
+    if (!shown || !(Date.parse(pushed.fetchedAt) > Date.parse(shown.fetchedAt)))
+      return;
+    const next =
+      shown.defaultEnabled === undefined
+        ? pushed
+        : { ...pushed, defaultEnabled: shown.defaultEnabled };
+    snapshot = {
+      ...snapshot,
+      reports: snapshot.reports.map((entry) =>
+        entry === shown ? next : entry,
+      ),
+    };
+    emitter.notify();
+  }
+  const stopObserving = port.observe?.(applyPushed);
   const first = setTimeout(() => void refresh(), 0);
   const timer = setInterval(() => void refresh(), intervalMs);
   return {
@@ -58,6 +77,7 @@ export function createUsageStore(
     refresh,
     close() {
       closed = true;
+      stopObserving?.();
       clearTimeout(first);
       clearInterval(timer);
       emitter.clear();
