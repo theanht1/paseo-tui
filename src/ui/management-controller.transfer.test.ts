@@ -285,8 +285,8 @@ describe("Transfer agents", () => {
     const settings = await pick(step(), "transfer:new-worktree");
     await pick(await pick(settings, "transfer:keep"), "transfer:go");
     await controller.settled();
-    const finished = step();
-    if (finished.kind !== "readOnly") throw Error("Expected the alert");
-    expect(finished.lines().join()).toContain("temporary branch");
+    const { overlay } = controller.getSnapshot();
+    if (overlay.kind !== "message") throw Error("Expected the alert");
+    expect(overlay.lines.join()).toContain("temporary branch");
   });
 });

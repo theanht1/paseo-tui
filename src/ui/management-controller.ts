@@ -171,7 +171,6 @@ export function createManagementController(context: () => ManagementContext) {
   }
   function close() {
     publish({ ...snapshot, overlay: { kind: "closed" } });
-    showUnread();
   }
   function wizard(title: string, step: CommandStep) {
     publish({ ...snapshot, overlay: { kind: "wizard", title, step } });
@@ -678,6 +677,7 @@ export function createManagementController(context: () => ManagementContext) {
     );
     const count = workspaces.length;
     let confirmed: ReadonlySet<string> = new Set();
+    let skipped: readonly string[] = [];
     return {
       kind: "confirm",
       title: `Remove ${projectName(project)}`,
@@ -685,6 +685,7 @@ export function createManagementController(context: () => ManagementContext) {
         const { warned, unchecked, offline } =
           await actions().inspectArchive(workspaces);
         confirmed = new Set(warned.map(({ workspace }) => workspace.id));
+        skipped = offline;
         return {
           text: `Remove ${projectName(project)}? Archives its ${count} workspace${count === 1 ? "" : "s"} and deletes their worktrees; the main checkout stays`,
           details: [
@@ -703,10 +704,13 @@ export function createManagementController(context: () => ManagementContext) {
       },
       confirm() {
         run("Removing project…", async () => {
+          // Undo is for single archives only, this one included if it was archived before.
+          for (const { id } of workspaces) undo.forget(id);
           const outcome = await actions().removeProject(
             project,
             workspaces,
             confirmed,
+            skipped,
           );
           await context().refresh();
           const name = projectName(project);
@@ -1226,12 +1230,7 @@ export function createManagementController(context: () => ManagementContext) {
       );
       await context().refresh();
       opened(result.workspace, result.agents[0] ?? null);
-      if (result.notices.length)
-        wizard("Transfer finished", {
-          kind: "readOnly",
-          title: "Transfer finished",
-          lines: () => result.notices,
-        });
+      if (result.notices.length) message("Transfer finished", result.notices);
     });
   }
   function transferableAgents(source: WorkspaceRow) {

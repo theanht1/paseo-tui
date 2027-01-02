@@ -11,7 +11,7 @@ import type {
   AgentPermissionResponse,
   AgentSelectOption,
 } from "@getpaseo/protocol/agent-types";
-import { answered, type DaemonAdapter } from "../connection/daemon-adapter.js";
+import type { DaemonAdapter } from "../connection/daemon-adapter.js";
 import type {
   AgentFeaturesPort,
   AgentOptions,
@@ -24,6 +24,7 @@ import type {
   TimelinePromptIndex,
   TimelineSearchResult,
 } from "../connection/ports.js";
+import { answered } from "../connection/unanswered.js";
 import type { ProviderCatalog, ProviderEntry } from "./provider-catalog.js";
 
 /** The timeline fields the store reads; agent and provider-subagent pages both provide them. */

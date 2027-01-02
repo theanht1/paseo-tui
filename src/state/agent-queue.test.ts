@@ -631,3 +631,24 @@ describe("submitPrompt", () => {
     expect(queue.unconfirmed("review")).toBeNull();
   });
 });
+
+describe("looking for a message", () => {
+  const since = "2026-11-01T00:00:00Z";
+  it("finds it queued or already in the chat", async () => {
+    for (const [found, has] of [
+      ["queued", true],
+      ["sent", true],
+      ["missing", false],
+    ] as const) {
+      port.found = found;
+      expect(await queue.has("one", since)).toEqual({ kind: "checked", has });
+    }
+  });
+  it("fails rather than calling it missing when the host cannot say", async () => {
+    port.error = Error("Connection lost");
+    expect(await queue.has("one", since)).toEqual({
+      kind: "failed",
+      message: "Connection lost",
+    });
+  });
+});

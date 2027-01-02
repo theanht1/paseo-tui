@@ -187,3 +187,36 @@ describe("changing an agent's prompt", () => {
     expect(drafts.get("a")).toEqual(draft("x"));
   });
 });
+
+describe("prompts whose answer was lost", () => {
+  const since = "2026-11-01T00:00:00Z";
+  function unsure(text: string, messageId: string, attached: object[] = []) {
+    return { text, attached, since, extras: { messageId, attachments: [] } };
+  }
+  it("keeps one per text and attachments, from either pane of an agent", () => {
+    const drafts = createPromptDrafts(cells);
+    const image = {};
+    drafts.change("a", () => draft("one"));
+    drafts.addUnsure("a", unsure("one", "1"));
+    drafts.addUnsure("a", unsure("two", "2"));
+    drafts.addUnsure("a", unsure("one", "3", [image]));
+    const id = (text: string, attached: object[] = []) =>
+      drafts.unsure("a", text, attached)?.extras.messageId;
+    expect([id("one"), id("two"), id("one", [image])]).toEqual(["1", "2", "3"]);
+    expect(id("one", [{}])).toBeUndefined();
+    expect(drafts.unsure("b", "one", [])).toBeUndefined();
+    drafts.removeUnsure("a", unsure("two", "2"));
+    expect([id("one"), id("two")]).toEqual(["1", undefined]);
+  });
+  it("forgets one once no prompt starts with it, not while text is added", () => {
+    const drafts = createPromptDrafts(cells);
+    drafts.change("a", () => draft("one"));
+    drafts.addUnsure("a", unsure("one", "1"));
+    drafts.change("a", () => draft("one more"));
+    drafts.change("a", () => draft("one"));
+    expect(drafts.unsure("a", "one", [])).toBeDefined();
+    drafts.change("a", () => draft("on"));
+    drafts.change("a", () => draft("one"));
+    expect(drafts.unsure("a", "one", [])).toBeUndefined();
+  });
+});

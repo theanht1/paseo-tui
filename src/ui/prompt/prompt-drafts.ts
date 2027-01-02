@@ -6,6 +6,8 @@ export interface UnsurePrompt {
   attached: readonly object[];
   /** Sent again with them, the host runs it only once. */
   extras: MessageExtras;
+  /** The host's time of the last row before it, for how far back to look for it. */
+  since: string;
 }
 export interface PromptDraft {
   text: string;
@@ -30,9 +32,17 @@ export interface PromptDrafts {
   change(agentId: string, change: DraftChange): void;
   /** The text of each of the agent's prompts on screen, and of its saved draft. */
   texts(agentId: string): readonly string[];
-  /** The agent's last prompt when it is not known to have arrived. */
-  unsure(agentId: string): UnsurePrompt | undefined;
-  setUnsure(agentId: string, prompt: UnsurePrompt | null): void;
+  /**
+   * The unsure prompt that is just `text` and `attached`. One is forgotten once none of the
+   * agent's prompts starts with its text, so that the same words later are a new prompt.
+   */
+  unsure(
+    agentId: string,
+    text: string,
+    attached: readonly object[],
+  ): UnsurePrompt | undefined;
+  addUnsure(agentId: string, prompt: UnsurePrompt): void;
+  removeUnsure(agentId: string, prompt: UnsurePrompt): void;
   /**
    * Takes text the host accepted out of the saved draft, and out of the prompt that
    * sent it or, once that is gone, the one opened last.
@@ -49,7 +59,7 @@ export interface PromptDrafts {
 }
 export function createPromptDrafts(measure: Measure): PromptDrafts {
   const drafts = new Map<string, PromptDraft>();
-  const unsure = new Map<string, UnsurePrompt>();
+  const unsure = new Map<string, readonly UnsurePrompt[]>();
   const open: { agentId: string; apply: ApplyChange }[] = [];
   const requests = new Set<{ agentId: string; kind: RequestKind }>();
   function openedLast(agentId: string) {
@@ -58,6 +68,34 @@ export function createPromptDrafts(measure: Measure): PromptDrafts {
   function record(agentId: string, draft: PromptDraft) {
     if (draft.text) drafts.set(agentId, draft);
     else drafts.delete(agentId);
+    const prompts = unsure.get(agentId);
+    if (!prompts) return;
+    const held = texts(agentId);
+    unsure.set(
+      agentId,
+      prompts.filter(({ text }) =>
+        held.some((other) => other.startsWith(text)),
+      ),
+    );
+  }
+  function texts(agentId: string) {
+    const saved = drafts.get(agentId);
+    const found = saved ? [saved.text] : [];
+    for (const prompt of open)
+      if (prompt.agentId === agentId)
+        prompt.apply((draft) => {
+          found.push(draft.text);
+          return draft;
+        });
+    return found;
+  }
+  function removeUnsure(agentId: string, { extras }: UnsurePrompt) {
+    unsure.set(
+      agentId,
+      (unsure.get(agentId) ?? []).filter(
+        (other) => other.extras.messageId !== extras.messageId,
+      ),
+    );
   }
   return {
     get: (agentId) => drafts.get(agentId),
@@ -74,22 +112,21 @@ export function createPromptDrafts(measure: Measure): PromptDrafts {
       if (prompt) prompt.apply(change);
       else record(agentId, change(drafts.get(agentId) ?? EMPTY, measure));
     },
-    texts(agentId) {
-      const saved = drafts.get(agentId);
-      const texts = saved ? [saved.text] : [];
-      for (const prompt of open)
-        if (prompt.agentId === agentId)
-          prompt.apply((draft) => {
-            texts.push(draft.text);
-            return draft;
-          });
-      return texts;
+    texts,
+    unsure: (agentId, text, attached) =>
+      unsure
+        .get(agentId)
+        ?.find(
+          (prompt) =>
+            prompt.text === text &&
+            prompt.attached.length === attached.length &&
+            prompt.attached.every((item) => attached.includes(item)),
+        ),
+    addUnsure(agentId, prompt) {
+      removeUnsure(agentId, prompt);
+      unsure.set(agentId, [...(unsure.get(agentId) ?? []), prompt]);
     },
-    unsure: (agentId) => unsure.get(agentId),
-    setUnsure(agentId, prompt) {
-      if (prompt) unsure.set(agentId, prompt);
-      else unsure.delete(agentId);
-    },
+    removeUnsure,
     accepted(agentId, sent, sender) {
       const remove: DraftChange = (draft, measure) =>
         withoutSent(draft, sent, measure);

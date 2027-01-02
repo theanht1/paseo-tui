@@ -472,14 +472,15 @@ export function createTimelineStore(
     if (prompt.length === 0 && !prepare) return null;
     return attempt(async () => port.send(prompt, await prepare?.()));
   }
-  /** Whether the chat shows the prompt of this id. Its lost answer is then no error any more. */
+  /** Whether the loaded chat shows the prompt of this id. */
   function arrived(messageId: string): boolean {
-    const shown = snapshot.rows.some(
+    return snapshot.rows.some(
       ({ item }) =>
         item.type === "user_message" && item.clientMessageId === messageId,
     );
-    if (shown) publish({ ...snapshot, lastActionError: null });
-    return shown;
+  }
+  function clearActionError() {
+    publish({ ...snapshot, lastActionError: null });
   }
   /** Answer pending permissions with a message; the daemon resolves them. */
   async function steer(text: string) {
@@ -699,6 +700,7 @@ export function createTimelineStore(
     close,
     send,
     arrived,
+    clearActionError,
     steer,
     interrupt,
     respond,

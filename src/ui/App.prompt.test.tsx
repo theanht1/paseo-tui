@@ -105,6 +105,65 @@ describe("prompt drafts", () => {
     const [first, second] = alpha.sentExtras;
     expect(second?.messageId).not.toBe(first?.messageId);
   });
+  /** Alpha with "first" sent and its answer lost; the text is still in the prompt. */
+  async function lostAnswer() {
+    const window = await setup();
+    await type(window.app, "\r", "i", ..."first");
+    const alpha = window.ports.get("alpha");
+    if (!alpha) throw Error("alpha timeline was not opened");
+    alpha.sendError = new UnansweredError("Connection lost");
+    await type(window.app, "\r");
+    alpha.sendError = null;
+    const sentId = (index: number) => alpha.sentExtras[index]?.messageId;
+    return { ...window, alpha, sentId };
+  }
+  const ERASE = Array<string>(5).fill("\u007f");
+  it("sends the same words as a new prompt once the unsure one was erased", async () => {
+    const { app, alpha, sentId } = await lostAnswer();
+    await type(app, ...ERASE, ..."first", "\r");
+    expect(alpha.sent).toEqual(["first", "first"]);
+    expect(sentId(1)).not.toBe(sentId(0));
+  });
+  it("sends the same words as a new prompt once another was sent instead", async () => {
+    const { app, alpha, sentId } = await lostAnswer();
+    await type(app, "!", "\r");
+    expect(alpha.sent).toEqual(["first", "first!"]);
+    await type(app, "i", ..."first", "\r");
+    expect(alpha.sent).toEqual(["first", "first!", "first"]);
+    expect(sentId(2)).not.toBe(sentId(0));
+  });
+  it("keeps the id through a retry that the host refused", async () => {
+    const { app, alpha, sentId } = await lostAnswer();
+    alpha.sendError = Error("Still starting");
+    await type(app, "\r");
+    alpha.sendError = null;
+    await type(app, "\r");
+    expect(alpha.sent).toHaveLength(3);
+    expect([sentId(1), sentId(2)]).toEqual([sentId(0), sentId(0)]);
+  });
+  it("asks the host for an unsure prompt when a turn runs without showing it", async () => {
+    const { app, alpha, queuePort } = await lostAnswer();
+    alpha.startTurn();
+    await settle();
+    queuePort.error = Error("Connection lost");
+    await type(app, "\r");
+    expect(app.lastFrame()).toContain("Could not check for your prompt");
+    expect(app.lastFrame()).toContain("first");
+    queuePort.error = null;
+    queuePort.found = "sent";
+    await type(app, "\r");
+    expect(app.lastFrame()).toContain("Alpha agent already has that prompt");
+    expect(alpha.sent).toEqual(["first"]);
+    expect(queuePort.enqueued).toEqual([]);
+  });
+  it("queues an unsure prompt the host does not have while a turn runs", async () => {
+    const { app, alpha, queuePort } = await lostAnswer();
+    alpha.startTurn();
+    await settle();
+    await type(app, "\r");
+    expect(alpha.sent).toEqual(["first"]);
+    expect(queuePort.enqueued).toEqual([["alpha", "first"]]);
+  });
   it("clears a prompt the chat already shows instead of sending it again", async () => {
     const { app, ports } = await setup();
     await type(app, "\r", "i", ..."first");

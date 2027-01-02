@@ -312,6 +312,8 @@ export function createWorkspaceActions(
       project: PaseoProject,
       workspaces: readonly WorkspaceRow[],
       confirmed: ReadonlySet<string>,
+      /** Labels of hosts to leave alone: they were offline when the user was asked. */
+      _skippedHosts?: readonly string[],
     ): Promise<RemoveOutcome> {
       const remove = api.projects.remove;
       if (!remove) throw updateRequired("removing projects (projectRemove)");

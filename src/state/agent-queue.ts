@@ -65,6 +65,11 @@ export interface AgentQueue {
     attached?: readonly object[],
     others?: readonly string[],
   ): UnconfirmedMessage | null;
+  /** Whether the host has a message of this id, queued or in the chat as far back as `since`. */
+  has(
+    id: string,
+    since: string,
+  ): Promise<{ kind: "checked"; has: boolean } | Failed>;
   /** Sends the message, and all before it, into the running turn or replacing it. */
   sendNow(id: string, behavior: "steer" | "interrupt"): Promise<QueueResult>;
   /** Sends every waiting message, which unpauses the queue. */
@@ -141,6 +146,7 @@ export function unavailableQueue(message: string): AgentQueue {
     getSnapshot: () => EMPTY,
     enqueue: refuse,
     unconfirmed: () => null,
+    has: refuse,
     sendNow: refuse,
     resume: refuse,
     remove: refuse,
@@ -432,6 +438,16 @@ function createAgentQueue(port: AgentQueuePort, agentId: string) {
       }
       if (sending.size < before) publish();
       return found;
+    },
+    async has(id: string, since: string) {
+      try {
+        const found = await soon(port.find(agentId, id, since));
+        return found
+          ? { kind: "checked" as const, has: found !== "missing" }
+          : failed(NOT_ANSWERED);
+      } catch (error) {
+        return failed(errorMessage(error));
+      }
     },
     sendNow,
     async resume(): Promise<QueueResult> {

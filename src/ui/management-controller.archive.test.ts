@@ -273,8 +273,12 @@ it("holds a result back until the open wizard closes", async () => {
   await controller.settled();
   expect(controller.getSnapshot().overlay).toMatchObject({ kind: "wizard" });
   controller.close();
+  // The window shows it once nothing else has the keyboard.
+  expect(controller.getSnapshot().overlay).toEqual({ kind: "closed" });
+  controller.showUnread();
   expect(controller.getSnapshot().overlay).toMatchObject({ kind: "message" });
   controller.close();
+  controller.showUnread();
   expect(controller.getSnapshot().overlay).toEqual({ kind: "closed" });
 });
 it("tells where a folder was left behind and why", async () => {
@@ -395,6 +399,28 @@ function removal(controller: ReturnType<typeof setup>["controller"]) {
     throw Error("Expected a removal confirmation");
   return { step: overlay.step, prepare: overlay.step.prepare };
 }
+it("leaves the hosts that were offline when asked, and offers no undo for a removed project", async () => {
+  const skips: (readonly string[] | undefined)[] = [];
+  const { controller, project, archive, restore, drop } = setup(["a", "b"], {
+    inspectArchive: async ({ length }) =>
+      length > 1 ? { ...CLEAR, offline: ["Build"] } : CLEAR,
+    removeProject: async (_, _workspaces, _confirmed, skipped) => {
+      skips.push(skipped);
+      drop("a");
+      return { kind: "removed", leftBehind: [] };
+    },
+  });
+  await archive("a");
+  expect(controller.undoableArchive()?.id).toBe("a");
+  restore("a");
+  controller.removeProject(project);
+  const { step, prepare } = removal(controller);
+  await prepare();
+  step.confirm();
+  await controller.settled();
+  expect(skips).toEqual([["Build"]]);
+  expect(controller.undoableArchive()).toBeNull();
+});
 it("inspects a project's workspaces together and accepts only the losses it listed", async () => {
   const asked: string[][] = [];
   const removed: { ids: string[]; confirmed: string[] }[] = [];

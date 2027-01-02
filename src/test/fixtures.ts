@@ -129,6 +129,7 @@ export function timelineStore(
     getSnapshot: () => snapshot,
     send: async () => null,
     arrived: () => false,
+    clearActionError: () => {},
     steer: async () => {},
     interrupt: async () => {},
     respond: async () => {},

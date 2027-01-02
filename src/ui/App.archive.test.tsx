@@ -206,6 +206,32 @@ it("shows a folder left behind only once the prompt is left", async () => {
   expect(app.lastFrame()).toContain("/trees/one");
 });
 
+it("shows a folder left behind only once the Command Center is left", async () => {
+  let finish = () => {};
+  const answered = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const { app, archive } = await archiving({
+    archiveWorkspace: async () => {
+      await answered;
+      return {
+        kind: "archived",
+        leftBehind: { path: "/trees/one", reason: "Busy" },
+      };
+    },
+  });
+  await archive();
+  app.stdin.write(CTRL_K);
+  await settle();
+  finish();
+  await settle();
+  expect(app.lastFrame()).not.toContain("/trees/one");
+  app.stdin.write("\u001b");
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await settle();
+  expect(app.lastFrame()).toContain("/trees/one");
+});
+
 it("lists what removing a project loses, and scrolls a long list", async () => {
   const removed: string[][] = [];
   const { app } = await archiving({

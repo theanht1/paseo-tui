@@ -657,9 +657,11 @@ export function createMultiHost(
     closeTab: async (tab) => actions(tabOwner(tab)).closeTab(tab),
     directories: async (query) => actions(current()).directories(query),
     addProject: async (cwd) => actions(current()).addProject(cwd),
-    async removeProject(project, workspaces, confirmed) {
+    async removeProject(project, workspaces, confirmed, skipped = []) {
       const owners = projectOwners(project.projectId);
-      const offline = owners.filter(({ host }) => !online(host));
+      const skips = (host: Host) =>
+        !online(host) || skipped.includes(host.label);
+      const offline = owners.filter(({ host }) => skips(host));
       if (offline.length === owners.length && offline[0])
         reachable(offline[0].host);
       const leftBehind: LeftBehind[] = [];
@@ -674,7 +676,7 @@ export function createMultiHost(
         };
       }
       for (const { host, project: own } of owners) {
-        if (!online(host)) continue;
+        if (skips(host)) continue;
         try {
           const outcome = await actions(host).removeProject(
             own,
@@ -698,7 +700,7 @@ export function createMultiHost(
       }
       if (offline.length)
         return stopped(
-          `${offline.map(({ host }) => host.label).join(", ")} is offline, its workspaces stay`,
+          `${offline.map(({ host }) => host.label).join(", ")} ${offline.some(({ host }) => online(host)) ? "was" : "is"} offline, its workspaces stay`,
         );
       return { kind: "removed", leftBehind };
     },
@@ -842,6 +844,7 @@ export function createMultiHost(
         const message = queue.unconfirmed(text, attached, others);
         return message && { retry: async () => offline() ?? message.retry() };
       },
+      has: async (id, since) => offline() ?? queue.has(id, since),
       sendNow: async (id, behavior) => offline() ?? queue.sendNow(id, behavior),
       resume: async () => offline() ?? queue.resume(),
       remove: async (id) => offline() ?? queue.remove(id),

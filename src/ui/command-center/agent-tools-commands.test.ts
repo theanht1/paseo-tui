@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderSession } from "../../connection/ports.js";
+import { UnansweredError } from "../../connection/ports.js";
 import { at } from "../../test/at.js";
 import { FakeAgentTools } from "../../test/fake-agent-tools.js";
 import { agent } from "../../test/fixtures.js";
@@ -129,6 +130,14 @@ describe("Switch provider…", () => {
     type(await chooseClaude(command("switch-provider").run()), "go on");
     await done();
     expect(kept).toEqual([["a", "go on"]]);
+  });
+  it("warns that a switch without an answer may have arrived", async () => {
+    const { command, tools, shown, done } = setup({ running: true });
+    tools.error = new UnansweredError("Connection lost");
+    const choice = await chooseClaude(command("switch-provider").run());
+    type(await pick(choice, "Switch with the next message…"), "go on");
+    await done();
+    expect(shown[0]).toContain("The host may have your message");
   });
   it("says what stops it: an old daemon, an offline host, a refusal", async () => {
     const { command, tools, shown, done } = setup();

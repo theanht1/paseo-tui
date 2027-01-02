@@ -1,5 +1,8 @@
 import type { PaseoAgent } from "@getpaseo/client";
-import type { ProviderSwitchTarget } from "../../connection/ports.js";
+import {
+  type ProviderSwitchTarget,
+  UnansweredError,
+} from "../../connection/ports.js";
 import { switchTarget } from "../agent/agent-profiles.js";
 import type { HostTools } from "../agent/agent-tools.js";
 import {
@@ -49,7 +52,15 @@ export function switchStep(
         run(
           `Sending to ${label}…`,
           async () => {
-            await switchWithMessage(agent.id, target, text);
+            await switchWithMessage(agent.id, target, text).catch(
+              (error: unknown) => {
+                throw error instanceof UnansweredError
+                  ? Error(
+                      `${error.message}. The host may have your message; look in the chat before sending it again`,
+                    )
+                  : error;
+              },
+            );
             return running
               ? `Will switch to ${label} after this turn`
               : `Switching to ${label} with your message`;

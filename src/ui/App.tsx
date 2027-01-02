@@ -1934,10 +1934,18 @@ export function App({
     [],
   );
   const managementState = useStore(manager);
-  const reading = mode.kind !== "normal" || help || preview !== null;
+  const reading =
+    mode.kind !== "normal" ||
+    focus.pane === "permission" ||
+    help ||
+    preview !== null ||
+    subagentPopup !== null ||
+    backgroundWorkPopup !== null ||
+    heartbeatsPopup !== null;
+  const free = !reading && managementState.overlay.kind === "closed";
   useEffect(() => {
-    if (!reading) manager.showUnread();
-  }, [manager, reading]);
+    if (free) manager.showUnread();
+  }, [manager, free]);
   const operation = operationStatus(managementState);
   /** The agent's workspace, else the active one. */
   function workspaceOf(agentId: string) {

@@ -1190,6 +1190,24 @@ it("asks each owner what its workspaces would lose, leaving out an offline host"
     offline: ["Build"],
   });
 });
+it("leaves a project's workspaces on a host that was offline when the user was asked", async () => {
+  const { multi, calls } = setup();
+  const { projects, workspaces } = multi.directory.getSnapshot();
+  const [project] = projects;
+  if (!project) throw Error("missing project");
+  const outcome = await multi.management.removeProject(
+    project,
+    workspaces,
+    new Set(),
+    ["Build"],
+  );
+  expect(calls.filter((call) => call.startsWith("build."))).toEqual([]);
+  expect(calls).toContain(`home.removeProject(p1, w1)`);
+  expect(outcome).toMatchObject({
+    kind: "stopped",
+    reason: expect.stringContaining("Build was offline, its workspaces stay"),
+  });
+});
 it("undoes an archive on its host after the row is gone and the host reconnected", async () => {
   const { multi, hosts, local, calls } = setup();
   const w2 = multi.directory.getSnapshot().workspaces[1];

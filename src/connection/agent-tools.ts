@@ -1,5 +1,6 @@
 import type { PaseoAgent, PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import type { AgentProfile as WireAgentProfile } from "@getpaseo/protocol/messages";
+import { answered } from "./unanswered.js";
 
 /** A saved provider, model, mode and thinking choice, kept in the host's daemon config. */
 export type AgentProfile = WireAgentProfile;
@@ -197,9 +198,11 @@ export function createAgentTools(
       features.agentMessageQueue === true &&
       features.nonAgentMessageQueue === true
         ? (agentId, providerSwitch, text) =>
-            api.agents
-              .ref(agentId)
-              .send(text, { activeTurnBehavior: "queue", providerSwitch })
+            answered(
+              api.agents
+                .ref(agentId)
+                .send(text, { activeTurnBehavior: "queue", providerSwitch }),
+            )
         : null,
     profiles:
       features?.agentProfiles === true && features.agentConfigApply === true

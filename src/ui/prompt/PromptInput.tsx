@@ -282,19 +282,34 @@ export function PromptInput({
       onNotice("Still attaching; press Enter again once it is done");
       return;
     }
-    const unsure = drafts.unsure(agentId);
-    const again =
-      unsure?.text === text &&
-      unsure.attached.length === items.length &&
-      unsure.attached.every((item) => items.some((other) => other === item))
-        ? unsure
+    const turnKind = store.getSnapshot().turn.kind;
+    const queueing =
+      queue && (turnKind === "running" || turnKind === "stopping")
+        ? queue
         : null;
-    if (again && store.arrived(again.extras.messageId)) {
-      drafts.setUnsure(agentId, null);
-      drafts.accepted(agentId, text, apply);
-      attachments.remove(items);
-      onNotice(`${name} already has that prompt`);
-      return;
+    const again = drafts.unsure(agentId, text, items);
+    if (again) {
+      const { extras, since } = again;
+      let arrived = store.arrived(extras.messageId);
+      if (!arrived && queueing) {
+        // The turn may be this very prompt's, whose row is not loaded.
+        const found = await drafts.track(agentId, "submit", () =>
+          queueing.has(extras.messageId, since),
+        );
+        if (found.kind === "failed") {
+          onNotice(`Could not check for your prompt: ${found.message}`);
+          return;
+        }
+        arrived = found.has;
+      }
+      if (arrived) {
+        drafts.removeUnsure(agentId, again);
+        drafts.accepted(agentId, text, apply);
+        attachments.remove(items);
+        store.clearActionError();
+        onNotice(`${name} already has that prompt`);
+        return;
+      }
     }
     const prepare = items.length ? () => attachments.prepare(items) : undefined;
     if (!text.trim() && !prepare) {
@@ -304,11 +319,10 @@ export function PromptInput({
       await drafts.track(agentId, "submit", onResume);
       return;
     }
-    const kind = store.getSnapshot().turn.kind;
-    if (queue && (kind === "running" || kind === "stopping")) {
+    if (queueing) {
       // Typing goes on while the host accepts the message; only Enter waits.
       let result = await drafts.track(agentId, "submit", () =>
-        queue.enqueue(text, prepare, items),
+        queueing.enqueue(text, prepare, items),
       );
       if (result.kind === "unanswered") {
         onNotice(result.message);
@@ -325,6 +339,10 @@ export function PromptInput({
     }
     setSending(true);
     let extras: MessageExtras | null = again?.extras ?? null;
+    const since =
+      again?.since ??
+      store.getSnapshot().rows.at(-1)?.timestamp ??
+      new Date(0).toISOString();
     const failure = await drafts
       .track(agentId, "submit", () =>
         store.send(text, async () => {
@@ -337,9 +355,9 @@ export function PromptInput({
       )
       .finally(() => setSending(false));
     if (failure?.unanswered && extras)
-      drafts.setUnsure(agentId, { text, attached: items, extras });
-    else if (again) drafts.setUnsure(agentId, null);
+      drafts.addUnsure(agentId, { text, attached: items, extras, since });
     if (failure === null) {
+      if (again) drafts.removeUnsure(agentId, again);
       drafts.accepted(agentId, text, apply);
       attachments.remove(items);
       // By now the user may be typing somewhere else.
@@ -350,7 +368,7 @@ export function PromptInput({
       store.getSnapshot().lastActionError !== failure.message
     )
       onNotice(
-        failure.unanswered
+        failure.unanswered || again
           ? `Sending to ${name}: ${failure.message}`
           : `Not sent to ${name}: ${failure.message}`,
       );
