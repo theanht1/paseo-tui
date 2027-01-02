@@ -4,11 +4,12 @@ import type {
   AgentPermissionResponse,
   AgentTimelineItem,
 } from "@getpaseo/protocol/agent-types";
-import type {
-  ForkAttachment,
-  PrepareExtras,
-  RewindMode,
-  TimelineCursor,
+import {
+  type ForkAttachment,
+  type PrepareExtras,
+  type RewindMode,
+  type TimelineCursor,
+  UnansweredError,
 } from "../connection/ports.js";
 import { createEmitter } from "./emitter.js";
 import type { AgentHistoryPort, AgentPort, TimelinePage } from "./ports.js";
@@ -30,6 +31,11 @@ export interface TimelineRow {
   start?: number;
   /** The sequences in the row when they are not simply all from `start` to `seq`. */
   ranges?: readonly SeqRange[];
+}
+export interface SendFailure {
+  message: string;
+  /** The host may have the prompt all the same. */
+  unanswered: boolean;
 }
 export type TurnState =
   | { kind: "idle" }
@@ -431,17 +437,24 @@ export function createTimelineStore(
   /** Why it failed, which a store closed meanwhile no longer shows; null when it did not. */
   async function attempt(
     operation: () => Promise<void>,
-  ): Promise<string | null> {
-    if (!isActive()) return snapshot.error ?? "Agent unavailable";
+  ): Promise<SendFailure | null> {
+    if (!isActive())
+      return {
+        message: snapshot.error ?? "Agent unavailable",
+        unanswered: false,
+      };
     publish({ ...snapshot, lastNotice: null });
     try {
       await operation();
       if (isActive()) publish({ ...snapshot, lastActionError: null });
       return null;
     } catch (error) {
-      const message = errorMessage(error);
+      const unanswered = error instanceof UnansweredError;
+      const message = unanswered
+        ? `The host may not have it: ${error.message}`
+        : errorMessage(error);
       if (isActive()) publish({ ...snapshot, lastActionError: message });
-      return message;
+      return { message, unanswered };
     }
   }
   async function action(operation: () => Promise<void>) {
@@ -454,10 +467,19 @@ export function createTimelineStore(
   async function send(
     text: string,
     prepare?: PrepareExtras,
-  ): Promise<string | null> {
+  ): Promise<SendFailure | null> {
     const prompt = text.trim();
     if (prompt.length === 0 && !prepare) return null;
     return attempt(async () => port.send(prompt, await prepare?.()));
+  }
+  /** Whether the chat shows the prompt of this id. Its lost answer is then no error any more. */
+  function arrived(messageId: string): boolean {
+    const shown = snapshot.rows.some(
+      ({ item }) =>
+        item.type === "user_message" && item.clientMessageId === messageId,
+    );
+    if (shown) publish({ ...snapshot, lastActionError: null });
+    return shown;
   }
   /** Answer pending permissions with a message; the daemon resolves them. */
   async function steer(text: string) {
@@ -676,6 +698,7 @@ export function createTimelineStore(
     open,
     close,
     send,
+    arrived,
     steer,
     interrupt,
     respond,

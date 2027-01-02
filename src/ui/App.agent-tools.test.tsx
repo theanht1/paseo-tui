@@ -79,6 +79,18 @@ it("asks before reloading an agent whose turn is running", async () => {
   expect(tools.calls).toEqual([["reload", "alpha"]]);
 });
 
+it("does not take a failed turn for a running one", async () => {
+  const tools = new FakeAgentTools();
+  const { ports, press } = await start(tools);
+  ports.get("alpha")?.endTurn({
+    type: "turn_failed",
+    error: "Usage limit reached",
+  });
+  await settle();
+  await press(":", "Reload agent", "\r");
+  expect(tools.calls).toEqual([["reload", "alpha"]]);
+});
+
 it("opens an imported session in its own tab", async () => {
   const tools = new FakeAgentTools();
   tools.sessions = [

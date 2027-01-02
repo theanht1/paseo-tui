@@ -332,8 +332,15 @@ export interface AgentQueuePort {
   /** The host takes a message of one id only once. Requests reject with `UnansweredError` when it may have acted. */
   enqueue(agentId: string, text: string, extras: MessageExtras): Promise<void>;
   withdraw(agentId: string, id: string): Promise<PaseoAgentQueueWithdrawResult>;
-  /** Whether the message shows up in the queue, or already in the agent's recent history. */
-  find(agentId: string, id: string): Promise<"queued" | "sent" | "missing">;
+  /**
+   * Whether the message shows up in the queue, or already in the agent's history: as far back
+   * as `queuedAt`, or only recently without it.
+   */
+  find(
+    agentId: string,
+    id: string,
+    queuedAt?: string,
+  ): Promise<"queued" | "sent" | "missing">;
   /** Sends the message, and all before it, now: into the running turn or replacing it. */
   promote(
     agentId: string,

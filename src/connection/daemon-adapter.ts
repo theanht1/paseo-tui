@@ -789,13 +789,15 @@ export interface AgentQueueHandles {
           Parameters<PaseoAgentHandle["timeline"]["refetch"]>[0]
         >,
       ): Promise<{
-        entries: readonly { item: AgentTimelineItem }[];
+        entries: readonly { item: AgentTimelineItem; timestamp: string }[];
+        startCursor: TimelineCursor | null;
+        hasOlder: boolean;
         error?: string | null;
       }>;
     };
   };
 }
-/** How much recent history a sent message is looked for in. */
+/** How much history is read at a time to look for a sent message. */
 const FIND_LIMIT = 200;
 /**
  * The client does not export its connection errors. It marks a request it had already handed
@@ -810,7 +812,8 @@ function asUnanswered(error: unknown): unknown {
     ? new UnansweredError(error.message, { cause: error })
     : error;
 }
-async function answered<T>(request: Promise<T>): Promise<T> {
+/** Rejects with `UnansweredError` when the host may have acted on the request all the same. */
+export async function answered<T>(request: Promise<T>): Promise<T> {
   try {
     return await request;
   } catch (error) {
@@ -877,23 +880,36 @@ export function createAgentQueueAdapter(
         }),
       ),
     withdraw: (agentId, id) => answered(agents.ref(agentId).queue.withdraw(id)),
-    async find(agentId, id) {
+    async find(agentId, id, queuedAt) {
       const handle = agents.ref(agentId);
       // The queue first: a message moves from there to the history, never back.
       const { items } = await handle.queue.list();
       if (items.some((item) => item.id === id)) return "queued";
-      const page = await handle.timeline.refetch({
-        direction: "tail",
-        limit: FIND_LIMIT,
-        projection: "canonical",
-      });
-      if (page.error) throw Error(page.error);
-      const sent = page.entries.some(
-        ({ item }) =>
-          item.type === "user_message" &&
-          (item.clientMessageId === id || item.messageId === id),
-      );
-      return sent ? "sent" : "missing";
+      let cursor: TimelineCursor | null = null;
+      for (;;) {
+        const page = await handle.timeline.refetch({
+          ...(cursor ? { direction: "before", cursor } : { direction: "tail" }),
+          limit: FIND_LIMIT,
+          projection: "canonical",
+        });
+        if (page.error) throw Error(page.error);
+        const sent = page.entries.some(
+          ({ item }) =>
+            item.type === "user_message" &&
+            (item.clientMessageId === id || item.messageId === id),
+        );
+        if (sent) return "sent";
+        const oldest = page.entries[0];
+        if (
+          !queuedAt ||
+          !oldest ||
+          !page.hasOlder ||
+          Date.parse(oldest.timestamp) < Date.parse(queuedAt)
+        )
+          return "missing";
+        cursor = page.startCursor;
+        if (!cursor) return "missing";
+      }
     },
     promote: (agentId, id, behavior) =>
       agents.ref(agentId).queue.promote(id, behavior),

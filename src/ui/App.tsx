@@ -242,7 +242,7 @@ import {
   promptEditorTerminal,
   promptFileName,
 } from "./prompt/pane-editor.js";
-import { createPromptDrafts } from "./prompt/prompt-drafts.js";
+import { createPromptDrafts, withAppended } from "./prompt/prompt-drafts.js";
 import { createImageCache, ImageCacheContext } from "./render/image-cache.js";
 import {
   backgroundProp,
@@ -1842,7 +1842,7 @@ export function App({
             directoryState.hosts?.placements.get(projectId) ?? [],
         }
       : {}),
-    occupied: () => mode.kind !== "normal" || help || preview !== null,
+    occupied: () => reading,
     undoShortcut: () => shortcut({ type: "workspace.undoArchive" }),
     notify: (text, ms) =>
       setNotice({ text, ...(ms === undefined ? {} : { ms }) }),
@@ -3035,12 +3035,14 @@ export function App({
       : null;
   }
   function agentToolsContext(tools: AgentTools): AgentToolsContext {
+    const turn = timeline?.getSnapshot().turn.kind;
     return {
       tools,
       agent: focusedArchived ? undefined : focusedAgent,
       running:
         focusedAgent?.status === "running" ||
-        (timeline?.getSnapshot().turn.kind ?? "idle") !== "idle",
+        turn === "running" ||
+        turn === "stopping",
       queued: focusedAgent
         ? queues.forAgent(focusedAgent.id).getSnapshot().items.length
         : 0,
@@ -3049,15 +3051,25 @@ export function App({
       subagents: current ? subagentsFor(current) : null,
       openSubagent: openSubagent(),
       now: Date.now,
-      run(message, work) {
-        if (manager.getSnapshot().operation.kind === "running")
+      run(message, work, failed) {
+        if (manager.getSnapshot().operation.kind === "running") {
           setNotice({ text: "Wait for the current operation to finish" });
-        else
+          failed?.();
+        } else
           manager.run(message, async () => {
-            const text = await work();
-            setNotice({ text });
+            try {
+              const text = await work();
+              setNotice({ text });
+            } catch (error) {
+              failed?.();
+              throw error;
+            }
           });
       },
+      keepText: (agentId, text) =>
+        drafts.change(agentId, (draft, measure) =>
+          withAppended(draft, text, measure),
+        ),
       recover(agentId) {
         timelines.rebind((agent) => agent.id === agentId);
         commandPort?.opened?.({ kind: "agent", agentId });

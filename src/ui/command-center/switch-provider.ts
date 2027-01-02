@@ -10,7 +10,10 @@ import {
 import { agentConfigurationFlow } from "./create-agent.js";
 import type { CommandItem, CommandStep } from "./registry.js";
 
-type SwitchContext = Pick<AgentToolsContext, "running" | "queued" | "run">;
+type SwitchContext = Pick<
+  AgentToolsContext,
+  "running" | "queued" | "run" | "keepText"
+>;
 
 export function canSwitch({ port }: Pick<HostTools, "port">): boolean {
   return port.switchProvider !== null || port.switchWithMessage !== null;
@@ -26,7 +29,7 @@ export function switchStep(
   chosen: ProviderSwitchTarget,
   label: string,
 ): CommandStep | undefined {
-  const { running, queued, run } = context;
+  const { running, queued, run, keepText } = context;
   const target = switchTarget(chosen);
   const { switchProvider, switchWithMessage } = port;
   function now(activeTurn: "reject" | "interrupt"): undefined {
@@ -43,12 +46,16 @@ export function switchStep(
     required: "Message",
     submit(text): undefined {
       if (switchWithMessage)
-        run(`Sending to ${label}…`, async () => {
-          await switchWithMessage(agent.id, target, text);
-          return running
-            ? `Will switch to ${label} after this turn`
-            : `Switching to ${label} with your message`;
-        });
+        run(
+          `Sending to ${label}…`,
+          async () => {
+            await switchWithMessage(agent.id, target, text);
+            return running
+              ? `Will switch to ${label} after this turn`
+              : `Switching to ${label} with your message`;
+          },
+          () => keepText(agent.id, text),
+        );
     },
   };
   const waiting = running || queued > 0;

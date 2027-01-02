@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { decodePasteBytes, type TextareaRenderable } from "@opentui/core";
 import {
@@ -11,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CompletionPort } from "../../connection/ports.js";
+import type { CompletionPort, MessageExtras } from "../../connection/ports.js";
 import type { AgentQueue } from "../../state/agent-queue.js";
 import type { TimelineStore } from "../../state/timeline-store.js";
 import { pastedImage } from "../attachments/local-files.js";
@@ -88,6 +89,8 @@ export function PromptInput({
   onClose,
 }: PromptInputProps) {
   const editor = useRef<TextareaRenderable>(null);
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
   const [restored] = useState(() => drafts.get(agentId));
   const recalled = useRef<RecallState>(START);
   const [sending, setSending] = useState(false);
@@ -268,7 +271,7 @@ export function PromptInput({
     const text = editor.current?.plainText ?? "";
     if (drafts.pending(agentId)) return;
     const { items, attaching } = attachments.getSnapshot();
-    const unconfirmed = queue?.unconfirmed(text, items);
+    const unconfirmed = queue?.unconfirmed(text, items, drafts.texts(agentId));
     if (unconfirmed) {
       const result = await drafts.track(agentId, "submit", unconfirmed.retry);
       if (result.kind === "failed")
@@ -277,6 +280,20 @@ export function PromptInput({
     }
     if (attaching) {
       onNotice("Still attaching; press Enter again once it is done");
+      return;
+    }
+    const unsure = drafts.unsure(agentId);
+    const again =
+      unsure?.text === text &&
+      unsure.attached.length === items.length &&
+      unsure.attached.every((item) => items.some((other) => other === item))
+        ? unsure
+        : null;
+    if (again && store.arrived(again.extras.messageId)) {
+      drafts.setUnsure(agentId, null);
+      drafts.accepted(agentId, text, apply);
+      attachments.remove(items);
+      onNotice(`${name} already has that prompt`);
       return;
     }
     const prepare = items.length ? () => attachments.prepare(items) : undefined;
@@ -307,19 +324,36 @@ export function PromptInput({
       return;
     }
     setSending(true);
+    let extras: MessageExtras | null = again?.extras ?? null;
     const failure = await drafts
-      .track(agentId, "submit", () => store.send(text, prepare))
+      .track(agentId, "submit", () =>
+        store.send(text, async () => {
+          extras ??= (await prepare?.()) ?? {
+            messageId: randomUUID(),
+            attachments: [],
+          };
+          return extras;
+        }),
+      )
       .finally(() => setSending(false));
+    if (failure?.unanswered && extras)
+      drafts.setUnsure(agentId, { text, attached: items, extras });
+    else if (again) drafts.setUnsure(agentId, null);
     if (failure === null) {
       drafts.accepted(agentId, text, apply);
       attachments.remove(items);
-      onClose();
+      // By now the user may be typing somewhere else.
+      if (editor.current && focusedRef.current) onClose();
     } else if (
       // The timeline that would show it has left the screen, or was replaced.
       !editor.current ||
-      store.getSnapshot().lastActionError !== failure
+      store.getSnapshot().lastActionError !== failure.message
     )
-      onNotice(`Not sent to ${name}: ${failure}`);
+      onNotice(
+        failure.unanswered
+          ? `Sending to ${name}: ${failure.message}`
+          : `Not sent to ${name}: ${failure.message}`,
+      );
   }
   const open = focused && popup.kind === "open" ? popup : null;
   const first = open

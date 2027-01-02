@@ -15,6 +15,7 @@ function setup(overrides: Partial<AgentToolsContext> = {}) {
   const shown: string[] = [];
   const opened: string[] = [];
   const recovered: string[] = [];
+  const kept: string[][] = [];
   let work: Promise<void> = Promise.resolve();
   const context: AgentToolsContext = {
     tools,
@@ -25,16 +26,18 @@ function setup(overrides: Partial<AgentToolsContext> = {}) {
     subagents: null,
     openSubagent: null,
     now: () => Date.parse("2026-11-03T02:00:00Z"),
-    run(_message, start) {
+    run(_message, start, failed) {
       work = start().then(
         (text) => {
           shown.push(text);
         },
         (error: Error) => {
+          failed?.();
           shown.push(`! ${error.message}`);
         },
       );
     },
+    keepText: (id, text) => kept.push([id, text]),
     recover: (id) => recovered.push(id),
     async opened({ id }) {
       opened.push(id);
@@ -51,6 +54,7 @@ function setup(overrides: Partial<AgentToolsContext> = {}) {
     shown,
     opened,
     recovered,
+    kept,
     command,
     ids: () => agentToolsCommands(context).map(({ id }) => id),
     done: () => work,
@@ -117,6 +121,14 @@ describe("Switch provider…", () => {
     type(await chooseClaude(command("switch-provider").run()), "go on");
     await done();
     expect(tools.calls).toEqual([["switchWithMessage", "a", CLAUDE, "go on"]]);
+  });
+  it("keeps the message of a switch that failed", async () => {
+    const { command, tools, kept, done } = setup();
+    tools.port.switchProvider = null;
+    tools.error = Error("Connection lost");
+    type(await chooseClaude(command("switch-provider").run()), "go on");
+    await done();
+    expect(kept).toEqual([["a", "go on"]]);
   });
   it("says what stops it: an old daemon, an offline host, a refusal", async () => {
     const { command, tools, shown, done } = setup();

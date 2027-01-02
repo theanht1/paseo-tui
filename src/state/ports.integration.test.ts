@@ -236,3 +236,29 @@ it("cancels a streaming response while its turn is running", async () => {
     .toBe(true);
   stop();
 }, 20000);
+
+it("runs a prompt once when it is sent again under the same id, and names it in the chat", async () => {
+  const handle = await connection.api.agents.create({
+    cwd: process.cwd(),
+    title: "Repeated prompt",
+    config: { provider: "mock/ten-second-stream" },
+  });
+  created.push(handle.id);
+  const current = handle.current();
+  if (!current) throw new Error("missing agent");
+  const port = createAgentPort(
+    connection.api.agents.ref(current),
+    connection.daemon,
+    connection.agentFeatures,
+  );
+  const extras = { messageId: crypto.randomUUID(), attachments: [] };
+  await port.send("first", extras);
+  await port.send("first", extras);
+  const prompts = async () =>
+    (await port.fetchTail(200)).entries.flatMap(({ item }) =>
+      item.type === "user_message" ? [[item.text, item.clientMessageId]] : [],
+    );
+  await expect
+    .poll(prompts, { timeout: 10000 })
+    .toEqual([["first", extras.messageId]]);
+}, 20000);

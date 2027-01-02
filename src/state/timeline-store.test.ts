@@ -55,8 +55,13 @@ describe("timeline store", () => {
     port.sendError = Error("host refused");
     const sending = store.send("hi");
     store.close();
-    expect(await sending).toBe("host refused");
-    expect(await store.send("hi")).toBe("Agent unavailable");
+    expect(await sending).toEqual({
+      message: "host refused",
+      unanswered: false,
+    });
+    expect(await store.send("hi")).toMatchObject({
+      message: "Agent unavailable",
+    });
   });
 
   it("loads history then appends live rows, keeping a stable snapshot between updates", async () => {

@@ -19,8 +19,15 @@ export interface AgentToolsContext {
   subagents: PaneSubagents | null;
   openSubagent: SubagentEntry | null;
   now(): number;
-  /** Shows `message`, then what `work` resolves with, or why it failed. */
-  run(message: string, work: () => Promise<string>): void;
+  /** Shows `message`, then what `work` resolves with, or why it failed or did not start. */
+  run(
+    message: string,
+    work: () => Promise<string>,
+    /** Called when `work` fails or does not start. */
+    failed?: () => void,
+  ): void;
+  /** Adds text to the agent's unsent prompt. */
+  keepText(agentId: string, text: string): void;
   /** Loads the agent's chat again, for when its live events may have a gap. */
   recover(agentId: string): void;
   /** Opens a new agent's tab, in whichever workspace it is. */

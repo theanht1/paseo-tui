@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createCompletionAdapter } from "../connection/daemon-adapter.js";
-import type { CommandListSource } from "../connection/ports.js";
+import {
+  type CommandListSource,
+  UnansweredError,
+} from "../connection/ports.js";
 import { agents, settle, settleUntil, setup } from "../test/app-harness.js";
 import { deferred } from "../test/fake-agent-port.js";
 import { promptEditing } from "../test/prompt-editing.js";
@@ -76,6 +79,70 @@ describe("prompt drafts", () => {
     expect(app.lastFrame()).toContain("Not sent to Alpha agent: host refused");
     await open("alpha");
     expect(app.lastFrame()).toContain("first");
+  });
+  it("sends the same prompt under its first id when the answer was lost", async () => {
+    const { app, ports } = await setup();
+    await type(app, "\r", "i", ..."first");
+    const alpha = ports.get("alpha");
+    if (!alpha) throw Error("alpha timeline was not opened");
+    alpha.sendError = new UnansweredError("Connection lost");
+    await type(app, "\r");
+    expect(app.lastFrame()).toContain("The host may not have it");
+    alpha.sendError = null;
+    await type(app, "\r");
+    expect(alpha.sent).toEqual(["first", "first"]);
+    const [first, second] = alpha.sentExtras;
+    expect(first?.messageId).toBeTruthy();
+    expect(second).toEqual(first);
+  });
+  it("sends a prompt changed after a lost answer as a new one", async () => {
+    const { app, ports } = await setup();
+    await type(app, "\r", "i", ..."first");
+    const alpha = ports.get("alpha");
+    if (!alpha) throw Error("alpha timeline was not opened");
+    alpha.sendError = new UnansweredError("Connection lost");
+    await type(app, "\r", "!", "\r");
+    const [first, second] = alpha.sentExtras;
+    expect(second?.messageId).not.toBe(first?.messageId);
+  });
+  it("clears a prompt the chat already shows instead of sending it again", async () => {
+    const { app, ports } = await setup();
+    await type(app, "\r", "i", ..."first");
+    const alpha = ports.get("alpha");
+    if (!alpha) throw Error("alpha timeline was not opened");
+    alpha.sendError = new UnansweredError("Connection lost");
+    await type(app, "\r");
+    alpha.pushItem(alpha.items.length + 1, {
+      type: "user_message",
+      text: "first",
+      clientMessageId: alpha.sentExtras[0]?.messageId ?? "",
+    });
+    alpha.startTurn();
+    await settle();
+    await type(app, "\r");
+    expect(alpha.sent).toEqual(["first"]);
+    expect(app.lastFrame()).toContain("Alpha agent already has that prompt");
+    expect(app.lastFrame()).not.toContain("The host may not have it");
+  });
+  it("leaves the keyboard with the prompt the user moved on to", async () => {
+    const { app, ports, test } = await setup();
+    await type(app, "\r", "i", ..."first");
+    const alpha = ports.get("alpha");
+    if (!alpha) throw Error("alpha timeline was not opened");
+    const gate = deferred<void>();
+    alpha.sendGate = gate.promise;
+    await type(app, "\r");
+    const beta = test.renderer.root.findDescendantById("tab:agent:beta");
+    if (!beta) throw Error("Missing beta");
+    await test.mockMouse.click(beta.x + 2, beta.y);
+    await settle();
+    await type(app, "i", ..."hel");
+    gate.resolve();
+    await settle();
+    await type(app, ..."lo");
+    expect(app.lastFrame()).toContain("hello");
+    await type(app, "\r");
+    expect(ports.get("beta")?.sent).toEqual(["hello"]);
   });
 });
 

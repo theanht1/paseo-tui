@@ -11,7 +11,7 @@ import type {
   AgentPermissionResponse,
   AgentSelectOption,
 } from "@getpaseo/protocol/agent-types";
-import type { DaemonAdapter } from "../connection/daemon-adapter.js";
+import { answered, type DaemonAdapter } from "../connection/daemon-adapter.js";
 import type {
   AgentFeaturesPort,
   AgentOptions,
@@ -108,6 +108,7 @@ export interface AgentPort {
   subscribe(
     handler: (event: PaseoAgentTimelineEvent) => void,
   ): (() => void) & { ready: Promise<void> };
+  /** Rejects with `UnansweredError` when the host may have the message. */
   send(text: string, extras?: MessageExtras): Promise<void>;
   /**
    * Admit a message into the running turn. The daemon denies the permissions the
@@ -294,7 +295,18 @@ export function createAgentPort(
         projection: "canonical",
       }),
     subscribe: (handler) => handle.timeline.subscribe(handler),
-    send: (text, extras) => handle.send(text, extras),
+    send: (text, extras) =>
+      answered(
+        handle.send(
+          text,
+          extras && {
+            messageId: extras.messageId,
+            ...(extras.attachments.length
+              ? { attachments: extras.attachments }
+              : {}),
+          },
+        ),
+      ),
     steer: (text) => handle.send(text, { activeTurnBehavior: "steer" }),
     interrupt: (text) => handle.send(text, { activeTurnBehavior: "interrupt" }),
     respondToPermission: (requestId, response) =>

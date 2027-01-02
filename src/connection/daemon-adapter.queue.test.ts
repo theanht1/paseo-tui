@@ -57,6 +57,9 @@ class FakeAgents implements AgentQueueHandles {
   sendError: Error | null = null;
   queued: PaseoAgentQueueState["items"] = [];
   history: AgentTimelineItem[] = [];
+  /** Older pages, newest first, each read with the cursor before it. */
+  older: { item: AgentTimelineItem; timestamp: string }[][] = [];
+  reads: unknown[] = [];
   ref(id: string): ReturnType<AgentQueueHandles["ref"]> {
     return {
       send: async (text, options) => {
@@ -64,9 +67,20 @@ class FakeAgents implements AgentQueueHandles {
         if (this.sendError) throw this.sendError;
       },
       timeline: {
-        refetch: async () => ({
-          entries: this.history.map((item) => ({ item })),
-        }),
+        refetch: async (options) => {
+          this.reads.push(options.cursor ?? options.direction);
+          const page = options.cursor?.seq ?? 0;
+          return {
+            entries: options.cursor
+              ? (this.older[page - 1] ?? [])
+              : this.history.map((item) => ({
+                  item,
+                  timestamp: "2026-11-30T09:00:00.000Z",
+                })),
+            hasOlder: page < this.older.length,
+            startCursor: { epoch: "e", seq: page + 1 },
+          };
+        },
       },
       queue: {
         list: async () => ({ held: false, items: this.queued }),
@@ -180,6 +194,37 @@ test("finds a message in the queue, else in the history", async () => {
   expect(await port.find("a", "m1")).toBe("sent");
   agents.queued = [queueItem("m1")];
   expect(await port.find("a", "m1")).toBe("queued");
+});
+
+test("looks as far back as the message was queued before calling it missing", async () => {
+  const agents = new FakeAgents();
+  const port = adapter(new FakeDaemon(), agents);
+  const reply = (timestamp: string) => ({
+    item: { type: "assistant_message" as const, text: "ok" },
+    timestamp,
+  });
+  const sent = {
+    item: {
+      type: "user_message" as const,
+      text: "review",
+      clientMessageId: "m1",
+    },
+    timestamp: "2026-11-30T08:30:00.000Z",
+  };
+  agents.history = [{ type: "assistant_message", text: "ok" }];
+  agents.older = [
+    [reply("2026-11-30T08:40:00.000Z")],
+    [sent],
+    [reply("2026-11-30T07:00:00.000Z")],
+  ];
+  const queuedAt = "2026-11-30T08:00:00.000Z";
+  expect(await port.find("a", "m1", queuedAt)).toBe("sent");
+  expect(await port.find("a", "m1")).toBe("missing");
+  agents.reads = [];
+  expect(await port.find("a", "other", "2026-11-30T08:35:00.000Z")).toBe(
+    "missing",
+  );
+  expect(agents.reads).toHaveLength(3);
 });
 
 test("reports recovery from a failed read even when the queue did not change", () => {

@@ -58,11 +58,12 @@ export interface AgentQueue {
   /**
    * The message the host may already have that the prompt still holds: `text` starts with its
    * text and `attached` has its attachments. `retry` sends it instead of the prompt. Messages
-   * the prompt no longer holds are given up.
+   * neither this prompt nor `others`, the agent's other prompts, still hold are given up.
    */
   unconfirmed(
     text: string,
     attached?: readonly object[],
+    others?: readonly string[],
   ): UnconfirmedMessage | null;
   /** Sends the message, and all before it, into the running turn or replacing it. */
   sendNow(id: string, behavior: "steer" | "interrupt"): Promise<QueueResult>;
@@ -304,7 +305,9 @@ function createAgentQueue(port: AgentQueuePort, agentId: string) {
       if (result.kind === "taken" || result.kind === "dispatching")
         return toTaken(result);
       if (result.kind === "missing") {
-        const found = await port.find(agentId, id).catch(() => null);
+        const found = await port
+          .find(agentId, id, item.enqueuedAt)
+          .catch(() => null);
         if (found === "sent") return failed("That message was already sent");
         if (found) return taken(item);
       }
@@ -412,17 +415,20 @@ function createAgentQueue(port: AgentQueuePort, agentId: string) {
     unconfirmed(
       text: string,
       attached: readonly object[] = [],
+      others: readonly string[] = [],
     ): UnconfirmedMessage | null {
       let found: UnconfirmedMessage | null = null;
       const before = sending.size;
       for (const [id, message] of sending) {
         if (message.state !== "unconfirmed") continue;
-        if (
-          text.startsWith(message.text) &&
-          message.attached.every((item) => attached.includes(item))
-        )
+        const kept = message.attached.every((item) => attached.includes(item));
+        if (kept && text.startsWith(message.text))
           found = { retry: () => retry(message) };
-        else sending.delete(id);
+        else if (
+          !kept ||
+          !others.some((other) => other.startsWith(message.text))
+        )
+          sending.delete(id);
       }
       if (sending.size < before) publish();
       return found;
@@ -536,7 +542,7 @@ export async function submitPrompt(
       return result.kind === "failed" ? result : { kind: "queued" };
     }
     const failure = await store.send(text);
-    return failure === null ? { kind: "sent" } : failed(failure);
+    return failure ? failed(failure.message) : { kind: "sent" };
   } finally {
     held.release();
   }

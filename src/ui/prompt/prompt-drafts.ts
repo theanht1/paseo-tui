@@ -1,3 +1,12 @@
+import type { MessageExtras } from "../../connection/ports.js";
+
+/** A prompt the host may have taken without saying so. */
+export interface UnsurePrompt {
+  text: string;
+  attached: readonly object[];
+  /** Sent again with them, the host runs it only once. */
+  extras: MessageExtras;
+}
 export interface PromptDraft {
   text: string;
   /** The editor's offset: terminal cells, plus one per line break. */
@@ -19,6 +28,11 @@ export interface PromptDrafts {
   attach(agentId: string, apply: ApplyChange): () => void;
   /** Changes the agent's prompt: on screen where it was opened last, else its saved draft. */
   change(agentId: string, change: DraftChange): void;
+  /** The text of each of the agent's prompts on screen, and of its saved draft. */
+  texts(agentId: string): readonly string[];
+  /** The agent's last prompt when it is not known to have arrived. */
+  unsure(agentId: string): UnsurePrompt | undefined;
+  setUnsure(agentId: string, prompt: UnsurePrompt | null): void;
   /**
    * Takes text the host accepted out of the saved draft, and out of the prompt that
    * sent it or, once that is gone, the one opened last.
@@ -35,6 +49,7 @@ export interface PromptDrafts {
 }
 export function createPromptDrafts(measure: Measure): PromptDrafts {
   const drafts = new Map<string, PromptDraft>();
+  const unsure = new Map<string, UnsurePrompt>();
   const open: { agentId: string; apply: ApplyChange }[] = [];
   const requests = new Set<{ agentId: string; kind: RequestKind }>();
   function openedLast(agentId: string) {
@@ -58,6 +73,22 @@ export function createPromptDrafts(measure: Measure): PromptDrafts {
       const prompt = openedLast(agentId);
       if (prompt) prompt.apply(change);
       else record(agentId, change(drafts.get(agentId) ?? EMPTY, measure));
+    },
+    texts(agentId) {
+      const saved = drafts.get(agentId);
+      const texts = saved ? [saved.text] : [];
+      for (const prompt of open)
+        if (prompt.agentId === agentId)
+          prompt.apply((draft) => {
+            texts.push(draft.text);
+            return draft;
+          });
+      return texts;
+    },
+    unsure: (agentId) => unsure.get(agentId),
+    setUnsure(agentId, prompt) {
+      if (prompt) unsure.set(agentId, prompt);
+      else unsure.delete(agentId);
     },
     accepted(agentId, sent, sender) {
       const remove: DraftChange = (draft, measure) =>

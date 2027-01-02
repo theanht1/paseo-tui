@@ -425,6 +425,14 @@ describe("a host that does not answer", () => {
     expect(unaccepted()).toBeUndefined();
     expect(queue.unconfirmed("review")).toBeNull();
   });
+  it("keeps an unconfirmed message that another prompt of the agent still holds", async () => {
+    port.error = new UnansweredError("lost");
+    await queue.enqueue("hello");
+    expect(queue.unconfirmed("other", [], ["other", "hello"])).toBeNull();
+    port.error = null;
+    expect(await queue.unconfirmed("hello")?.retry()).toEqual({ kind: "done" });
+    expect(new Set(port.enqueuedIds).size).toBe(1);
+  });
   it("still says a message is unconfirmed after its pane was closed and reopened", async () => {
     const stop = show();
     port.error = new UnansweredError("lost");

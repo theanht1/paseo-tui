@@ -358,6 +358,9 @@ export class FakeAgent implements AgentPort {
     });
   }
   pushAssistant(seq: number, text: string) {
+    this.pushItem(seq, { type: "assistant_message", text });
+  }
+  pushItem(seq: number, item: AgentTimelineItem) {
     this.handler?.({
       agentId: this.current.id,
       epoch: "epoch",
@@ -366,7 +369,7 @@ export class FakeAgent implements AgentPort {
       event: {
         type: "timeline",
         provider: "codex",
-        item: { type: "assistant_message", text },
+        item,
       },
     });
   }

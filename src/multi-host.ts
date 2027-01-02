@@ -838,8 +838,8 @@ export function createMultiHost(
       getSnapshot: queue.getSnapshot,
       enqueue: async (text, prepare, attached) =>
         offline() ?? queue.enqueue(text, prepare, attached),
-      unconfirmed(text, attached) {
-        const message = queue.unconfirmed(text, attached);
+      unconfirmed(text, attached, others) {
+        const message = queue.unconfirmed(text, attached, others);
         return message && { retry: async () => offline() ?? message.retry() };
       },
       sendNow: async (id, behavior) => offline() ?? queue.sendNow(id, behavior),
